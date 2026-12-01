@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import { api } from "../api";
-import { Ico, Combobox } from "../components/GlassUI";
-import { descargarEstadoCuenta, descargarReporteGeneral } from "../utils/estadoCuenta";
+import { Ico, Combobox, Segmentado } from "../components/GlassUI";
+import { descargarEstadoCuenta, descargarReporteGeneral, descargarEstadoCuentaCompleto, type CompletoReporte } from "../utils/estadoCuenta";
 import "../glass.css";
 
 // ─── Tipos ────────────────────────────────────────────────────
@@ -176,7 +176,46 @@ export default function Cartera() {
   // Ref para abortar requests anteriores
   const abortRef = useRef<AbortController | null>(null);
 
-  const [generando, setGenerando] = useState<"" | "general" | "cliente">("");
+  const [generando, setGenerando] = useState<"" | "general" | "cliente" | "completo">("");
+
+  // ── Estado de cuenta de CUALQUIER cliente (aunque esté liquidado) ──
+  const [ecOpen, setEcOpen]         = useState(false);
+  const [ecClientes, setEcClientes] = useState<{ nombre: string; rfc: string | null; facturas: number; pendientes: number }[]>([]);
+  const [ecNombre, setEcNombre]     = useState("");
+  const [ecDesde, setEcDesde]       = useState("");
+  const [ecHasta, setEcHasta]       = useState("");
+  const [ecSolo, setEcSolo]         = useState("todas");
+  const [ecData, setEcData]         = useState<(CompletoReporte & { aging: Aging }) | null>(null);
+  const [ecLoading, setEcLoading]   = useState(false);
+
+  async function abrirEstadoCuenta() {
+    setEcOpen(true); setEcData(null);
+    if (!ecClientes.length) {
+      try { const r = await api.get("/cartera/clientes-cxc"); setEcClientes(r.data ?? []); } catch { /* sin lista */ }
+    }
+  }
+  async function verEstadoCuenta() {
+    if (!ecNombre) return;
+    setEcLoading(true); setEcData(null);
+    try {
+      const q = new URLSearchParams({ nombre: ecNombre, fechaCorte: filtros.fechaCorte });
+      if (ecDesde) q.set("desde", ecDesde);
+      if (ecHasta) q.set("hasta", ecHasta);
+      if (ecSolo === "pendientes") q.set("solo", "pendientes");
+      const r = await api.get(`/cartera/estado-cuenta?${q}`);
+      setEcData(r.data);
+    } catch { alert("No se pudo cargar el estado de cuenta."); }
+    finally { setEcLoading(false); }
+  }
+  async function descargarCompleto() {
+    if (!ecData) return;
+    setGenerando("completo");
+    try {
+      const per = ecDesde || ecHasta ? `Del ${ecDesde ? fmtFecha(ecDesde) : "inicio"} al ${ecHasta ? fmtFecha(ecHasta) : "hoy"}` : (ecSolo === "pendientes" ? "Facturas pendientes" : "Historial completo");
+      await descargarEstadoCuentaCompleto(ecData, filtros.fechaCorte, per);
+    } catch { alert("No se pudo generar el PDF. Intenta de nuevo."); }
+    finally { setGenerando(""); }
+  }
 
   function armarQuery(f: Filtros, extra?: Record<string, string>) {
     const q = new URLSearchParams();
@@ -334,6 +373,9 @@ export default function Cartera() {
             🔽 Filtros {filtrosActivos > 0 && <span style={{ marginLeft: 4, background: "var(--accent)", color: "#000", borderRadius: 99, fontSize: "0.65rem", fontWeight: 700, padding: "1px 6px" }}>{filtrosActivos}</span>}
           </button>
           <button className="btn btn-secondary btn-sm" onClick={exportarCSV}><Ico name="download" size={14} /> CSV</button>
+          <button className="btn btn-secondary btn-sm" onClick={abrirEstadoCuenta} title="Estado de cuenta de cualquier cliente, aunque esté liquidado">
+            <Ico name="clipboard" size={14} /> Estado de cuenta
+          </button>
           <button className="btn btn-primary btn-sm" onClick={descargarGeneral} disabled={generando !== "" || loading}>
             <Ico name="printer" size={14} /> {generando === "general" ? "Generando…" : "Reporte PDF"}
           </button>
@@ -535,6 +577,99 @@ export default function Cartera() {
           )}
         </div>
       </div>
+
+      {/* ── Modal: estado de cuenta de cualquier cliente ───── */}
+      {ecOpen && (
+        <div className="modal-overlay">
+          <div className="modal" style={{ maxWidth: 1020, maxHeight: "92vh", overflowY: "auto" }}>
+            <button className="modal-close" onClick={() => setEcOpen(false)}>✕</button>
+            <p style={{ fontSize: "0.68rem", letterSpacing: ".12em", textTransform: "uppercase", color: "var(--accent)", fontWeight: 700 }}>Estado de cuenta</p>
+            <h2 className="modal-title" style={{ marginBottom: 14 }}>Consulta por cliente</h2>
+
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(240px,2fr) 1fr 1fr", gap: 12, alignItems: "end" }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Cliente *</label>
+                <Combobox value={ecNombre} onChange={v => { setEcNombre(v); setEcData(null); }} placeholder="Escribe para buscar cliente…" clearable
+                  options={ecClientes.map(c => ({ value: c.nombre, label: c.nombre, sub: `${c.rfc ? c.rfc + " · " : ""}${c.facturas} fact.${c.pendientes ? ` · ${c.pendientes} con saldo` : " · liquidado"}` }))} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Emisión desde</label>
+                <input type="date" className="form-input" value={ecDesde} onChange={e => { setEcDesde(e.target.value); setEcData(null); }} />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label">Emisión hasta</label>
+                <input type="date" className="form-input" value={ecHasta} onChange={e => { setEcHasta(e.target.value); setEcData(null); }} />
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", margin: "14px 0 4px" }}>
+              <Segmentado value={ecSolo} onChange={v => { setEcSolo(v); setEcData(null); }} opciones={[{ v: "todas", label: "Todas las facturas" }, { v: "pendientes", label: "Solo con saldo" }]} />
+              <button className="btn btn-primary" onClick={verEstadoCuenta} disabled={!ecNombre || ecLoading}>{ecLoading ? "Cargando…" : "Ver estado de cuenta"}</button>
+              {ecData && (
+                <button className="btn btn-secondary" onClick={descargarCompleto} disabled={generando !== ""}>
+                  <Ico name="download" size={15} /> {generando === "completo" ? "Generando…" : "Descargar PDF"}
+                </button>
+              )}
+            </div>
+
+            {ecData && (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 10, margin: "18px 0" }}>
+                  <div className="g-ag-cell" style={{ ["--c" as any]: "#3b82f6" }}><span className="g-ag-lbl">Total facturado</span><span className="g-ag-val">{mxn(ecData.resumen.totalFacturado)}</span><span className="g-ag-pct">{ecData.resumen.facturas} facturas</span></div>
+                  <div className="g-ag-cell" style={{ ["--c" as any]: "#22c55e" }}><span className="g-ag-lbl">Total pagado</span><span className="g-ag-val">{mxn(ecData.resumen.totalPagado)}</span><span className="g-ag-pct">{ecData.resumen.pagadas} liquidadas</span></div>
+                  <div className="g-ag-cell g-ag-total"><span className="g-ag-lbl">Saldo pendiente</span><span className="g-ag-val">{mxn(ecData.resumen.saldo)}</span><span className="g-ag-pct">{ecData.resumen.pendientes} con saldo</span></div>
+                  {AG_COLS.map(c => (
+                    <div key={c.k} className="g-ag-cell" style={{ ["--c" as any]: c.color }}>
+                      <span className="g-ag-lbl">{c.label} <small>días</small></span><span className="g-ag-val">{mxn(ecData.aging?.[c.k] ?? 0)}</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ overflowX: "auto" }}>
+                  <table className="g-compact" style={{ fontSize: "0.78rem", minWidth: 780 }}>
+                    <thead>
+                      <tr><th>Folio</th><th>Emisión</th><th>Vence</th><th style={{ minWidth: 150 }}>Concepto</th><th style={{ textAlign: "right" }}>Total</th><th style={{ textAlign: "right" }}>Pagado</th><th style={{ textAlign: "right" }}>Saldo</th><th>Estado</th></tr>
+                    </thead>
+                    <tbody>
+                      {ecData.facturas.length === 0 && <tr><td colSpan={8} style={{ textAlign: "center", padding: 24, color: "var(--text-muted)" }}>Sin facturas en ese periodo</td></tr>}
+                      {ecData.facturas.map((f, i) => {
+                        const liq = f.saldo <= 0.004;
+                        const cs = (f.conceptos ?? []).filter(c => c.descripcion);
+                        return (
+                          <tr key={i}>
+                            <td style={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+                              {f.folioFactura || "Sin folio"}
+                              {(f.pagos ?? []).map((p, j) => <div key={j} style={{ fontSize: "0.66rem", fontWeight: 400, color: "var(--text-muted)" }}>↳ Pago {fmtFecha(p.fechaPago)} · {mxn(p.monto)}</div>)}
+                            </td>
+                            <td style={{ color: "var(--text-muted)", whiteSpace: "nowrap" }}>{fmtFecha(f.fechaEmision)}</td>
+                            <td style={{ color: "var(--text-muted)", whiteSpace: "nowrap" }}>{f.fechaVencimiento ? fmtFecha(f.fechaVencimiento) : "—"}</td>
+                            <td style={{ fontSize: "0.74rem", color: "var(--text-muted)", whiteSpace: "normal", lineHeight: 1.35 }}>
+                              {cs.length ? <>{cs.slice(0, 2).map((c, k) => <div key={k}>• {c.descripcion.length > 50 ? c.descripcion.slice(0, 50) + "…" : c.descripcion}</div>)}{cs.length > 2 && <div style={{ fontStyle: "italic" }}>+ {cs.length - 2} más</div>}</> : "—"}
+                            </td>
+                            <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>{mxn(f.total)}</td>
+                            <td style={{ textAlign: "right", color: "var(--green)", whiteSpace: "nowrap" }}>{f.montoPagado > 0 ? mxn(f.montoPagado) : "—"}</td>
+                            <td style={{ textAlign: "right", fontWeight: 800, whiteSpace: "nowrap", color: liq ? "var(--green)" : "var(--red)" }}>{liq ? "—" : mxn(f.saldo)}</td>
+                            <td><Badge color={liq ? "#22c55e" : f.montoPagado > 0 ? "#f59e0b" : f.diasVencidos > 0 ? "#ef4444" : "#3b82f6"}
+                              label={liq ? "Pagada" : f.montoPagado > 0 ? "Parcial" : f.diasVencidos > 0 ? `Vencida ${f.diasVencidos} d` : "Por vencer"} /></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="g-tfoot">
+                        <td colSpan={4}>TOTALES</td>
+                        <td style={{ textAlign: "right" }}>{mxn(ecData.resumen.totalFacturado)}</td>
+                        <td style={{ textAlign: "right" }}>{mxn(ecData.resumen.totalPagado)}</td>
+                        <td style={{ textAlign: "right" }}>{mxn(ecData.resumen.saldo)}</td>
+                        <td></td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </>
+            )}
+            <div className="modal-footer"><button className="btn btn-secondary" onClick={() => setEcOpen(false)}>Cerrar</button></div>
+          </div>
+        </div>
+      )}
 
       {/* ── Modal detalle cliente ─────────────────────────── */}
       {detalle && (

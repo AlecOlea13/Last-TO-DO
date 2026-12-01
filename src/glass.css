@@ -397,3 +397,8 @@
 .glass-ui tfoot td, .glass-ui .g-tfoot td { padding:13px 12px; font-weight:800; font-size:.86rem; border-top:1px solid rgba(245,158,11,.4);
   border-bottom:0; background:linear-gradient(180deg,rgba(245,158,11,.12),rgba(245,158,11,.04)); }
 .glass-ui .g-tfoot td:first-child { padding-left:20px; }
+
+/* Tablas dentro de modales: más compactas para que quepan todas las columnas */
+.glass-ui table.g-compact td, .glass-ui table.g-compact th { padding:11px 8px; }
+.glass-ui table.g-compact td:first-child, .glass-ui table.g-compact th:first-child { padding-left:12px; }
+.glass-ui table.g-compact td:last-child, .glass-ui table.g-compact th:last-child { padding-right:12px; }

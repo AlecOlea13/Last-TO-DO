@@ -176,6 +176,66 @@ function htmlGeneral(d: GeneralReporte, fechaCorte: string) {
   </div></body></html>`;
 }
 
+// ── Estado de cuenta COMPLETO (incluye facturas liquidadas y sus pagos) ──
+export type CompletoReporte = {
+  cliente: { nombre: string; rfc: string | null; diasCreditoCli: number | null };
+  resumen: { facturas: number; pagadas: number; pendientes: number; totalFacturado: number; totalPagado: number; saldo: number };
+  facturas: (FacturaReporte & { pagos?: { fechaPago: string; monto: number; complementoPago?: string | null }[] })[];
+};
+
+function htmlCompleto(d: CompletoReporte, fechaCorte: string, periodo: string) {
+  const r = d.resumen;
+  const filas = d.facturas.map(f => {
+    const cs = (f.conceptos ?? []).filter(c => c.descripcion);
+    const conceptos = cs.length
+      ? cs.slice(0, 2).map(c => `• ${esc(c.descripcion.length > 80 ? c.descripcion.slice(0, 80) + "…" : c.descripcion)}`).join("<br/>") + (cs.length > 2 ? `<br/><i>+ ${cs.length - 2} más</i>` : "")
+      : `<span style="color:#94a3b8">—</span>`;
+    const mon = f.moneda ?? "MXN";
+    const liquidada = f.saldo <= 0.004;
+    const estado = liquidada
+      ? `<span class="badge" style="background:#dcfce7;color:#166534">Pagada</span>`
+      : f.montoPagado > 0
+        ? `<span class="badge" style="background:#fef3c7;color:#92400e">Parcial</span>`
+        : f.diasVencidos > 0 ? `<span class="badge" style="background:#fee2e2;color:#991b1b">Vencida ${f.diasVencidos} d</span>`
+        : `<span class="badge" style="background:#e0f2fe;color:#075985">Por vencer</span>`;
+    const pagos = (f.pagos ?? []).map(p => `<div style="font-size:9.5px;color:#475569">↳ Pago ${fecha(p.fechaPago)} · ${money(p.monto, mon)}</div>`).join("");
+    return `<tr>
+      <td class="fol">${esc(f.folioFactura || "Sin folio")}${pagos ? `<div style="font-weight:400">${pagos}</div>` : ""}</td>
+      <td>${fecha(f.fechaEmision)}</td>
+      <td>${f.fechaVencimiento ? fecha(f.fechaVencimiento) : "—"}</td>
+      <td class="con">${conceptos}</td>
+      <td class="r">${money(f.total, mon)}</td>
+      <td class="r">${f.montoPagado > 0 ? money(f.montoPagado, mon) : "—"}</td>
+      <td class="r" style="font-weight:800;color:${liquidada ? "#166534" : "#b91c1c"}">${liquidada ? "—" : money(f.saldo, mon)}</td>
+      <td>${estado}</td>
+    </tr>`;
+  }).join("");
+  const cel = (l: string, v: string, c: string, tot = false) => `<div class="cell${tot ? " tot" : ""}" style="--c:${c}"><p class="l">${l}</p><p class="v">${v}</p></div>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body><div class="page">
+    <div class="top">
+      <img class="logo" src="${LOGO_URL}" crossorigin="anonymous" />
+      <div class="ttl"><h1>ESTADO DE CUENTA</h1><p>${esc(periodo)} · Corte al ${fecha(fechaCorte)}</p></div>
+    </div>
+    <div class="cli">
+      <p class="n">${esc(d.cliente.nombre)}</p>
+      <p class="m">${d.cliente.rfc ? `RFC: ${esc(d.cliente.rfc)} · ` : ""}${r.facturas} factura${r.facturas === 1 ? "" : "s"} · ${r.pagadas} pagada${r.pagadas === 1 ? "" : "s"} · ${r.pendientes} con saldo</p>
+    </div>
+    <div class="aging" style="grid-template-columns:repeat(3,1fr)">
+      ${cel("Total facturado", money(r.totalFacturado), "#3b82f6")}
+      ${cel("Total pagado", money(r.totalPagado), "#16a34a")}
+      ${cel("Saldo pendiente", money(r.saldo), "#f59e0b", true)}
+    </div>
+    <table>
+      <thead><tr><th>Folio / pagos</th><th>Emisión</th><th>Vence</th><th style="width:24%">Concepto</th><th class="r">Total</th><th class="r">Pagado</th><th class="r">Saldo</th><th>Estado</th></tr></thead>
+      <tbody>${filas || `<tr><td colspan="8" style="text-align:center;color:#94a3b8;padding:20px">Sin facturas en el periodo</td></tr>`}
+        <tr class="tfoot"><td colspan="4">TOTALES</td><td class="r">${money(r.totalFacturado)}</td><td class="r">${r.totalPagado > 0 ? money(r.totalPagado) : "—"}</td><td class="r">${money(r.saldo)}</td><td></td></tr>
+      </tbody>
+    </table>
+    <div class="note">Este estado de cuenta incluye las facturas pendientes y las ya liquidadas con el detalle de sus pagos. Si encuentra alguna diferencia o ya realizó un pago que no aparezca aquí, le agradeceremos enviarnos su comprobante para aplicarlo a la brevedad.</div>
+    <div class="foot"><span>PIPSA Montacargas</span><span>Generado el ${ahora()}</span></div>
+  </div></body></html>`;
+}
+
 // ── HTML → PDF (corta entre filas, nunca a media fila) ─────
 async function htmlAPdf(html: string, archivo: string, ancho: number, orient: "portrait" | "landscape") {
   const iframe = document.createElement("iframe");
@@ -244,4 +304,7 @@ export function descargarEstadoCuenta(d: DetalleReporte, fechaCorte: string) {
 }
 export function descargarReporteGeneral(d: GeneralReporte, fechaCorte: string) {
   return htmlAPdf(htmlGeneral(d, fechaCorte), `Reporte-cartera-PIPSA-${fechaCorte}.pdf`, 1100, "landscape");
+}
+export function descargarEstadoCuentaCompleto(d: CompletoReporte, fechaCorte: string, periodo = "Historial completo") {
+  return htmlAPdf(htmlCompleto(d, fechaCorte, periodo), `Estado-de-cuenta-completo-${slug(d.cliente.nombre)}-${fechaCorte}.pdf`, 850, "portrait");
 }
