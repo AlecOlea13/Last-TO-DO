@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { Ico, Combobox, Segmentado, Buscador, MenuAcciones } from "../components/GlassUI";
+import "../glass.css";
 
 type Renovacion = {
   _id: string;
@@ -14,7 +16,7 @@ type Renovacion = {
 type Renta = {
   _id: string;
   cliente?: { _id: string; nombre: string };
-  montacargas?: { _id: string; numeroEconomico: string; marca: string; modelo: string };
+  montacargas?: { _id: string; numeroEconomico: string; marca: string; modelo: string; tipo?: string };
   asesor?: { _id: string; nombre: string };
   fechaInicio: string;
   fechaFin?: string;
@@ -68,7 +70,11 @@ export default function Rentas() {
   const [asesores, setAsesores]       = useState<Asesor[]>([]);
   const [loading, setLoading]         = useState(true);
   const [search, setSearch]           = useState("");
+  const [vista, setVista]             = useState<"clientes" | "todas">("clientes");
   const [filtro, setFiltro]           = useState("todos");
+  const [filtroCli, setFiltroCli]     = useState("vivas");   // vista por cliente: activas + vencidas
+  const [ordenCli, setOrdenCli]       = useState("nombre");
+  const [abiertos, setAbiertos]       = useState<Set<string>>(new Set());
   const [filtroAsesor, setFiltroAsesor] = useState("todos");
   const [modal, setModal]             = useState(false);
   const [form, setForm]               = useState<any>(emptyForm);
@@ -204,6 +210,53 @@ export default function Rentas() {
     return matchSearch && matchFiltro && matchAsesor;
   });
 
+  // ── Vista por cliente: solo rentas VIVAS (activas o vencidas, no terminadas) ──
+  function esVencida(r: Renta) {
+    if (r.estatus === "vencida") return true;
+    if (r.estatus !== "activa" || !r.fechaFin) return false;
+    return new Date(r.fechaFin).getTime() < Date.now();
+  }
+  const vivas = rentas.filter(r => r.estatus !== "terminada");
+  const vivasFiltradas = vivas.filter(r => {
+    const q = search.toLowerCase();
+    const matchSearch = !q ||
+      (r.cliente?.nombre ?? "").toLowerCase().includes(q) ||
+      (r.montacargas?.numeroEconomico ?? "").toLowerCase().includes(q) ||
+      (r.montacargas?.marca ?? "").toLowerCase().includes(q) ||
+      (r.asesor?.nombre ?? "").toLowerCase().includes(q);
+    const venc = esVencida(r);
+    const matchEstado = filtroCli === "vivas" || (filtroCli === "vencida" ? venc : !venc);
+    const matchAsesor = filtroAsesor === "todos" || r.asesor?._id === filtroAsesor;
+    return matchSearch && matchEstado && matchAsesor;
+  });
+  const grupos = (() => {
+    const m = new Map<string, { key: string; nombre: string; rentas: Renta[] }>();
+    for (const r of vivasFiltradas) {
+      const key = r.cliente?._id ?? "sin-cliente";
+      if (!m.has(key)) m.set(key, { key, nombre: r.cliente?.nombre ?? "Sin cliente", rentas: [] });
+      m.get(key)!.rentas.push(r);
+    }
+    const arr = [...m.values()].map(g => ({
+      ...g,
+      vencidas: g.rentas.filter(esVencida).length,
+      mensual: g.rentas.reduce((a, r) => a + ((r.tipoPeriodo ?? "mensual") === "mensual" ? r.precioMensual : 0), 0),
+    }));
+    arr.sort((a, b) =>
+      ordenCli === "renta"   ? b.mensual - a.mensual :
+      ordenCli === "equipos" ? b.rentas.length - a.rentas.length :
+      ordenCli === "vencidas" ? (b.vencidas - a.vencidas) || a.nombre.localeCompare(b.nombre) :
+      a.nombre.localeCompare(b.nombre));
+    return arr;
+  })();
+  const totEquipos  = vivasFiltradas.length;
+  const totVencidas = vivasFiltradas.filter(esVencida).length;
+  const totMensual  = vivasFiltradas.reduce((a, r) => a + ((r.tipoPeriodo ?? "mensual") === "mensual" ? r.precioMensual : 0), 0);
+  const money = (n: number) => "$" + n.toLocaleString("es-MX", { maximumFractionDigits: 0 });
+  function toggleAbierto(k: string) {
+    setAbiertos(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  }
+  const todosAbiertos = grupos.length > 0 && grupos.every(g => abiertos.has(g.key));
+
   function fmt(date?: string) {
     if (!date) return "—";
     const [year, month, day] = date.split("T")[0].split("-");
@@ -318,7 +371,7 @@ export default function Rentas() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Rentas</h1>
-          <p className="page-subtitle">{rentas.filter(r => r.estatus === "activa").length} rentas activas</p>
+          <p className="page-subtitle">{vivas.length} rentas vigentes en {new Set(vivas.map(r => r.cliente?._id)).size} clientes</p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn btn-secondary" onClick={() => setModalReporte(true)}>📊 Reporte de flota</button>
@@ -331,24 +384,145 @@ export default function Rentas() {
       </div>
 
       <div className="page-content">
+        {/* ── Barra de vista y filtros ── */}
+        <div className="rc-toolbar">
+          <Segmentado value={vista} onChange={v => setVista(v as "clientes" | "todas")}
+            opciones={[{ v: "clientes", label: "Por cliente" }, { v: "todas", label: "Todas las rentas" }]} />
+          <Buscador value={search} onChange={setSearch} placeholder="Buscar cliente, equipo o asesor..." />
+          <div style={{ width: 200 }}>
+            {vista === "clientes" ? (
+              <Combobox value={filtroCli} onChange={v => setFiltroCli(v || "vivas")} options={[
+                { value: "vivas", label: "Activas y vencidas" }, { value: "vigente", label: "Solo vigentes" }, { value: "vencida", label: "Solo vencidas" },
+              ]} />
+            ) : (
+              <Combobox value={filtro} onChange={v => setFiltro(v || "todos")} options={[
+                { value: "todos", label: "Todas" }, { value: "activa", label: "Activas" }, { value: "vencida", label: "Vencidas" }, { value: "terminada", label: "Terminadas" },
+              ]} />
+            )}
+          </div>
+          <div style={{ width: 210 }}>
+            <Combobox value={filtroAsesor} onChange={v => setFiltroAsesor(v || "todos")}
+              options={[{ value: "todos", label: "Todos los asesores" }, ...asesores.map(a => ({ value: a._id, label: a.nombre }))]} />
+          </div>
+          {vista === "clientes" && (
+            <div style={{ width: 200 }}>
+              <Combobox value={ordenCli} onChange={v => setOrdenCli(v || "nombre")} options={[
+                { value: "nombre", label: "Orden: nombre A–Z" }, { value: "vencidas", label: "Orden: vencidas primero" },
+                ...(!soloVerRentas ? [{ value: "renta", label: "Orden: mayor renta" }] : []), { value: "equipos", label: "Orden: más equipos" },
+              ]} />
+            </div>
+          )}
+        </div>
+
+        {vista === "clientes" ? (
+          loading ? (
+            <div className="loading-state"><div className="spinner" /></div>
+          ) : (
+            <>
+              <div className="rc-stats">
+                <div className="g-ag-cell" style={{ ["--c" as any]: "#3b82f6" }}><span className="g-ag-lbl">Clientes con renta</span><span className="g-ag-val">{grupos.length}</span></div>
+                <div className="g-ag-cell" style={{ ["--c" as any]: "#22c55e" }}><span className="g-ag-lbl">Equipos rentados</span><span className="g-ag-val">{totEquipos}</span></div>
+                <div className="g-ag-cell" style={{ ["--c" as any]: "#f59e0b" }}><span className="g-ag-lbl">Rentas vencidas</span><span className="g-ag-val">{totVencidas}</span></div>
+                {!soloVerRentas && <div className="g-ag-cell g-ag-total"><span className="g-ag-lbl">Renta mensual estimada</span><span className="g-ag-val">{money(totMensual)}</span></div>}
+              </div>
+
+              {grupos.length === 0 ? (
+                <div className="table-card"><div className="empty-state"><span className="empty-icon">📋</span><p>Sin rentas{search ? " con ese filtro" : " vigentes"}</p></div></div>
+              ) : (
+                <>
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+                    <button className="btn btn-secondary btn-sm" onClick={() => setAbiertos(todosAbiertos ? new Set() : new Set(grupos.map(g => g.key)))}>
+                      {todosAbiertos ? "Contraer todos" : "Expandir todos"}
+                    </button>
+                  </div>
+                  <div className="rc-list">
+                    {grupos.map(g => {
+                      const abierto = abiertos.has(g.key);
+                      return (
+                        <div key={g.key} className={`rc-card${abierto ? " open" : ""}`}>
+                          <div className="rc-head" onClick={() => toggleAbierto(g.key)} role="button" tabIndex={0}
+                            onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleAbierto(g.key); } }}>
+                            <div className="rc-avatar">{g.nombre.trim()[0]?.toUpperCase() ?? "?"}</div>
+                            <div className="rc-main">
+                              <p className="rc-name">{g.nombre}</p>
+                              <div className="rc-chips">
+                                <span className="rc-count">{g.rentas.length} equipo{g.rentas.length !== 1 ? "s" : ""}</span>
+                                {g.vencidas > 0 && <span className="g-pill g-pill--amber g-pill--static"><i />{g.vencidas} vencida{g.vencidas !== 1 ? "s" : ""}</span>}
+                                {g.rentas.length - g.vencidas > 0 && <span className="g-pill g-pill--green g-pill--static"><i />{g.rentas.length - g.vencidas} vigente{g.rentas.length - g.vencidas !== 1 ? "s" : ""}</span>}
+                                {!abierto && g.rentas.slice(0, 6).map(r => <span key={r._id} className="rc-eq">{r.montacargas?.numeroEconomico ?? "—"}</span>)}
+                                {!abierto && g.rentas.length > 6 && <span className="rc-eq">+{g.rentas.length - 6}</span>}
+                              </div>
+                            </div>
+                            {!soloVerRentas && g.mensual > 0 && (
+                              <div className="rc-total"><span>{money(g.mensual)}</span><small>renta mensual</small></div>
+                            )}
+                            <span className="rc-chev"><Ico name="chevron" size={18} /></span>
+                          </div>
+
+                          {abierto && (
+                            <div className="rc-body">
+                              {g.rentas.map(r => {
+                                const dias = diasRestantes(r.fechaFin);
+                                const venc = esVencida(r);
+                                return (
+                                  <div key={r._id} className="rc-row">
+                                    <div className="rc-cell rc-eqcell">
+                                      <p className="rc-eqnum">{r.montacargas?.numeroEconomico ?? "—"}</p>
+                                      <p className="rc-sub">{[r.montacargas?.marca, r.montacargas?.modelo].filter(Boolean).join(" ")}{(r.montacargas?.tipo ?? todosMontas.find(m => m._id === r.montacargas?._id)?.tipo) ? ` · ${tipoEnergiaLabel(r.montacargas?.tipo ?? todosMontas.find(m => m._id === r.montacargas?._id)?.tipo)}` : ""}</p>
+                                    </div>
+                                    <div className="rc-cell">
+                                      <p className="rc-lbl">Periodo</p>
+                                      <p>{fmt(r.fechaInicio)} → {fmt(r.fechaFin)}</p>
+                                      <p className="rc-sub" style={{ textTransform: "capitalize" }}>{r.tipoPeriodo ?? "mensual"}{r.asesor?.nombre ? ` · ${r.asesor.nombre}` : ""}</p>
+                                    </div>
+                                    <div className="rc-cell">
+                                      <p className="rc-lbl">Días restantes</p>
+                                      {dias !== null ? (
+                                        <p style={{ fontWeight: 700, color: dias <= 0 ? "var(--red)" : dias <= 7 ? "var(--red)" : dias <= 30 ? "var(--accent)" : "var(--green)" }}>
+                                          {dias > 0 ? `${dias} días` : `Venció hace ${Math.abs(dias)} d`}
+                                        </p>
+                                      ) : <p>—</p>}
+                                    </div>
+                                    {!soloVerRentas && (
+                                      <div className="rc-cell">
+                                        <p className="rc-lbl">Precio</p>
+                                        <p style={{ fontWeight: 700 }}>${r.precioMensual.toLocaleString()}</p>
+                                        {(r.flete || r.deposito) ? <p className="rc-sub">{r.flete ? `Flete $${r.flete.toLocaleString()}` : ""}{r.flete && r.deposito ? " · " : ""}{r.deposito ? `Dep. $${r.deposito.toLocaleString()}` : ""}</p> : null}
+                                      </div>
+                                    )}
+                                    <div className="rc-cell rc-state">
+                                      <span className={`g-pill g-pill--static g-pill--${venc ? "amber" : "green"}`}><i />{venc ? "Vencida" : "Vigente"}</span>
+                                      {(r.renovaciones?.length ?? 0) > 0 && (
+                                        <button className="rc-renov" onClick={() => setModalHistorial(r)} title="Ver historial de renovaciones">🔄 {r.renovaciones!.length}</button>
+                                      )}
+                                    </div>
+                                    {!soloVerRentas && (
+                                      <div className="rc-cell rc-actions">
+                                        <button className="btn btn-secondary btn-sm" style={{ color: "var(--blue)" }} onClick={() => abrirModalRenovar(r)}>Renovar</button>
+                                        <MenuAcciones items={[
+                                          ...(canEditRenta ? [{ label: "Editar", icon: "✏️", onClick: () => abrirModalEditar(r) }] : []),
+                                          ...(r.estatus === "activa" ? [{ label: "Cerrar renta", icon: "🏁", onClick: () => cerrar(r), danger: true }] : []),
+                                          { label: "Historial", icon: "📋", onClick: () => setModalHistorial(r), disabled: (r.renovaciones?.length ?? 0) === 0 },
+                                        ]} />
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </>
+          )
+        ) : (
         <div className="table-card" style={{ overflowX: "auto" }}>
           <div className="table-card-header">
             <p className="table-card-title">Todas las rentas</p>
-            <div className="table-toolbar">
-              <input className="search-input" placeholder="🔍 Buscar..." value={search} onChange={e => setSearch(e.target.value)} />
-              <select className="form-select" style={{ width: "auto", padding: "8px 14px" }}
-                value={filtro} onChange={e => setFiltro(e.target.value)}>
-                <option value="todos">Todas</option>
-                <option value="activa">Activas</option>
-                <option value="vencida">Vencidas</option>
-                <option value="terminada">Terminadas</option>
-              </select>
-              <select className="form-select" style={{ width: "auto", padding: "8px 14px" }}
-                value={filtroAsesor} onChange={e => setFiltroAsesor(e.target.value)}>
-                <option value="todos">Todos los asesores</option>
-                {asesores.map(a => <option key={a._id} value={a._id}>{a.nombre}</option>)}
-              </select>
-            </div>
           </div>
 
           {loading ? (
@@ -434,6 +608,7 @@ export default function Rentas() {
             </table>
           )}
         </div>
+        )}
       </div>
 
       {/* ── Modal reporte de flota ── */}
@@ -465,24 +640,15 @@ export default function Rentas() {
             <div className="form-grid">
               <div className="form-group">
                 <label className="form-label">Cliente *</label>
-                <select className="form-select" value={form.cliente} onChange={e => setForm((p: any) => ({ ...p, cliente: e.target.value }))}>
-                  <option value="">Selecciona cliente...</option>
-                  {clientes.map(c => <option key={c._id} value={c._id}>{c.nombre}</option>)}
-                </select>
+                <Combobox value={form.cliente} onChange={v => setForm((p: any) => ({ ...p, cliente: v }))} placeholder="Escribe para buscar cliente..." options={clientes.map(c => ({ value: c._id, label: c.nombre }))} />
               </div>
               <div className="form-group">
                 <label className="form-label">Montacargas *</label>
-                <select className="form-select" value={form.montacargas} onChange={e => handleMontaChange(e.target.value)}>
-                  <option value="">Selecciona equipo...</option>
-                  {montas.map(m => <option key={m._id} value={m._id}>{m.numeroEconomico} — {m.marca} {m.modelo}</option>)}
-                </select>
+                <Combobox value={form.montacargas} onChange={v => handleMontaChange(v)} placeholder="Escribe para buscar equipo..." options={montas.map(m => ({ value: m._id, label: `${m.numeroEconomico} — ${m.marca} ${m.modelo}` }))} />
               </div>
               <div className="form-group" style={{ gridColumn: "1 / -1" }}>
                 <label className="form-label">Asesor</label>
-                <select className="form-select" value={form.asesor} onChange={e => setForm((p: any) => ({ ...p, asesor: e.target.value }))}>
-                  <option value="">Sin asesor</option>
-                  {asesores.map(a => <option key={a._id} value={a._id}>{a.nombre}</option>)}
-                </select>
+                <Combobox value={form.asesor} onChange={v => setForm((p: any) => ({ ...p, asesor: v }))} placeholder="Sin asesor" clearable options={asesores.map(a => ({ value: a._id, label: a.nombre }))} />
               </div>
               <div className="form-group" style={{ gridColumn: "1 / -1" }}>
                 <label className="form-label">Tipo de periodo *</label>
@@ -553,25 +719,15 @@ export default function Rentas() {
             <div className="form-grid">
               <div className="form-group">
                 <label className="form-label">Cliente *</label>
-                <select className="form-select" value={formEditar.cliente} onChange={e => setFormEditar((p: any) => ({ ...p, cliente: e.target.value }))}>
-                  <option value="">Selecciona cliente...</option>
-                  {clientes.map(c => <option key={c._id} value={c._id}>{c.nombre}</option>)}
-                </select>
+                <Combobox value={formEditar.cliente} onChange={v => setFormEditar((p: any) => ({ ...p, cliente: v }))} placeholder="Escribe para buscar cliente..." options={clientes.map(c => ({ value: c._id, label: c.nombre }))} />
               </div>
               <div className="form-group">
                 <label className="form-label">Montacargas *</label>
-                <select className="form-select" value={formEditar.montacargas}
-                  onChange={e => { setFormEditar((p: any) => ({ ...p, montacargas: e.target.value })); aplicarPrecioAutomatico(e.target.value, formEditar.tipoPeriodo, setFormEditar); }}>
-                  <option value="">Selecciona equipo...</option>
-                  {montasParaEditar.map(m => <option key={m._id} value={m._id}>{m.numeroEconomico} — {m.marca} {m.modelo}</option>)}
-                </select>
+                <Combobox value={formEditar.montacargas} onChange={v => { setFormEditar((p: any) => ({ ...p, montacargas: v })); aplicarPrecioAutomatico(v, formEditar.tipoPeriodo, setFormEditar); }} placeholder="Escribe para buscar equipo..." options={montasParaEditar.map(m => ({ value: m._id, label: `${m.numeroEconomico} — ${m.marca} ${m.modelo}` }))} />
               </div>
               <div className="form-group" style={{ gridColumn: "1 / -1" }}>
                 <label className="form-label">Asesor</label>
-                <select className="form-select" value={formEditar.asesor} onChange={e => setFormEditar((p: any) => ({ ...p, asesor: e.target.value }))}>
-                  <option value="">Sin asesor</option>
-                  {asesores.map(a => <option key={a._id} value={a._id}>{a.nombre}</option>)}
-                </select>
+                <Combobox value={formEditar.asesor} onChange={v => setFormEditar((p: any) => ({ ...p, asesor: v }))} placeholder="Sin asesor" clearable options={asesores.map(a => ({ value: a._id, label: a.nombre }))} />
               </div>
               <div className="form-group" style={{ gridColumn: "1 / -1" }}>
                 <label className="form-label">Tipo de periodo *</label>
@@ -626,11 +782,7 @@ export default function Rentas() {
               </div>
               <div className="form-group">
                 <label className="form-label">Estatus</label>
-                <select className="form-select" value={formEditar.estatus} onChange={e => setFormEditar((p: any) => ({ ...p, estatus: e.target.value }))}>
-                  <option value="activa">Activa</option>
-                  <option value="vencida">Vencida</option>
-                  <option value="terminada">Terminada</option>
-                </select>
+                <Combobox value={formEditar.estatus} onChange={v => setFormEditar((p: any) => ({ ...p, estatus: v || "activa" }))} options={[{ value: "activa", label: "Activa" }, { value: "vencida", label: "Vencida" }, { value: "terminada", label: "Terminada" }]} />
               </div>
             </div>
             <div className="modal-footer">
