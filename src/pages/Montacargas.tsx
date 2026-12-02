@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import MenuAcciones from "../components/MenuAcciones";
+import { descargarReporteEquipos, descargarEquiposExcel, SECCIONES } from "../utils/reporteEquipos";
+import type { EstatusEquipo, FilaEquipo } from "../utils/reporteEquipos";
 
 type ServicioHistorial = {
   _id: string;
@@ -30,13 +31,6 @@ type Venta = {
   clienteNombre?: string;
   asesor?: { _id: string; nombre: string } | null;
   notas?: string;
-  permuta?: {
-    activa?: boolean;
-    equipoRecibido?: { _id: string; numeroEconomico?: string; marca?: string; modelo?: string } | string | null;
-    equipoRecibidoTexto?: string;
-    valorEquipoRecibido?: number;
-    diferenciaForma?: "efectivo" | "transferencia" | "facturado" | "";
-  };
 };
 
 type Monta = {
@@ -139,8 +133,6 @@ export default function Montacargas() {
   const canVerHistorial = ["developer", "gerencia", "supervisor_almacen"].includes(rol);
   const canVerReporte   = ["developer", "gerencia"].includes(rol);
   const canEditarVenta  = ["developer", "gerencia"].includes(rol);
-  // Oficina (vendedores) puede registrar la permuta de un equipo ya vendido
-  const canPermuta      = ["developer", "gerencia", "oficina"].includes(rol);
 
   const [montas, setMontas]         = useState<Monta[]>([]);
   const [clientes, setClientes]     = useState<Cliente[]>([]);
@@ -177,24 +169,36 @@ export default function Montacargas() {
     fechaPago: "",
     esClienteCatalogo: true, clienteId: "", clienteNombre: "",
     asesorId: "", notas: "",
-    // Permuta
-    permutaActiva: false, permutaEquipoId: "", permutaEquipoTexto: "",
-    permutaValor: "", permutaDiferencia: "", permutaForma: "" as "" | "efectivo" | "transferencia" | "facturado",
   });
   const [savingVenta, setSavingVenta]   = useState(false);
 
-  // ── Permuta desde un equipo vendido (el cliente lo regresa y se lleva otro) ──
-  const formPermutaVacio = {
-    nuevoId: "", diferencia: "", forma: "" as "" | "efectivo" | "transferencia" | "facturado",
-    numeroFactura: "", fecha: new Date().toISOString().split("T")[0], fechaPago: "",
-    valorRecibido: "", asesorId: "", notas: "",
-  };
-  const [permutaModal, setPermutaModal] = useState<Monta | null>(null);
-  const [formPermuta, setFormPermuta]   = useState(formPermutaVacio);
-  const [savingPermuta, setSavingPermuta] = useState(false);
-
   // ── Reporte de ventas ──
   const [reporteModal, setReporteModal] = useState(false);
+  const [eqModal, setEqModal] = useState(false);
+  const [eqSel, setEqSel] = useState<EstatusEquipo[]>(["disponible", "rentado", "taller", "mantenimiento", "vendido"]);
+  const [eqBusy, setEqBusy] = useState(false);
+
+  const TIPOS_EQ: Record<string, string> = { electrico: "Eléctrico", gas: "Gas LP", gas_lp: "Gas LP", diesel: "Diésel" };
+  const mxn = (n?: number) => (n ? n.toLocaleString("es-MX", { style: "currency", currency: "MXN" }) : "");
+  const filasEquipos = (): FilaEquipo[] => montas.map(m => ({
+    numeroEconomico: m.numeroEconomico,
+    marca: m.marca || "", modelo: m.modelo || "",
+    tipo: m.tipo ? (TIPOS_EQ[m.tipo] || m.tipo) : "",
+    capacidad: m.capacidad || "", serie: m.serie || "",
+    horometro: m.horometroActual ?? null,
+    estatus: m.estatus,
+    cliente: m.estatus === "vendido" ? (m.venta?.cliente?.nombre || m.venta?.clienteNombre || "") : (m.clienteActual?.nombre || ""),
+    detalle: m.estatus === "vendido" ? [m.venta?.fecha ? new Date(m.venta.fecha).toLocaleDateString("es-MX") : "", m.venta?.numeroFactura ? "Fact. " + m.venta.numeroFactura : ""].filter(Boolean).join(" · ") : "",
+    monto: m.estatus === "vendido" ? mxn(m.venta?.importe ?? m.precioVenta) : m.estatus === "rentado" ? mxn(m.costoMes) : "",
+  }));
+  async function bajarEq(tipo: "pdf" | "xls") {
+    if (!eqSel.length) return;
+    setEqBusy(true);
+    try {
+      if (tipo === "pdf") await descargarReporteEquipos(filasEquipos(), eqSel);
+      else descargarEquiposExcel(filasEquipos(), eqSel);
+    } finally { setEqBusy(false); }
+  }
   const [repDesde, setRepDesde]         = useState(() => {
     const d = new Date(); d.setDate(1);
     return d.toISOString().split("T")[0];
@@ -326,8 +330,6 @@ export default function Montacargas() {
       fechaPago: "",
       esClienteCatalogo: true, clienteId: "", clienteNombre: "",
       asesorId: "", notas: "",
-      permutaActiva: false, permutaEquipoId: "", permutaEquipoTexto: "",
-      permutaValor: "", permutaDiferencia: "", permutaForma: "",
     });
   }
 
@@ -346,65 +348,20 @@ export default function Montacargas() {
       clienteNombre: m.venta?.clienteNombre ?? "",
       asesorId: m.venta?.asesor?._id ?? "",
       notas: m.venta?.notas ?? "",
-      permutaActiva:      !!m.venta?.permuta?.activa,
-      permutaEquipoId:    typeof m.venta?.permuta?.equipoRecibido === "object" ? (m.venta?.permuta?.equipoRecibido?._id ?? "") : (m.venta?.permuta?.equipoRecibido ?? ""),
-      permutaEquipoTexto: m.venta?.permuta?.equipoRecibidoTexto ?? "",
-      permutaValor:       m.venta?.permuta?.valorEquipoRecibido ? String(m.venta.permuta.valorEquipoRecibido) : "",
-      permutaDiferencia:  m.venta?.permuta?.activa ? String((m.venta?.montoFacturado || 0) + (m.venta?.montoEfectivo || 0)) : "",
-      permutaForma:       m.venta?.permuta?.diferenciaForma ?? "",
     });
   }
 
-  // Permuta: el equipo vendido `m` regresa y el cliente se lleva otro (la venta pasa al nuevo)
-  function abrirPermuta(m: Monta) {
-    setPermutaModal(m);
-    setFormPermuta({ ...formPermutaVacio, asesorId: m.venta?.asesor?._id ?? "" });
-  }
-
-  const perDif = Number(formPermuta.diferencia) || 0;
-  const perOk  = !!formPermuta.nuevoId && !!formPermuta.forma && perDif > 0;
-
-  async function confirmarPermuta() {
-    if (!permutaModal || !perOk) return;
-    setSavingPermuta(true);
-    try {
-      await api.post(`/montacargas/${permutaModal._id}/permuta`, {
-        nuevoEquipoId: formPermuta.nuevoId,
-        diferencia: perDif,
-        diferenciaForma: formPermuta.forma,
-        numeroFactura: formPermuta.numeroFactura.trim(),
-        fecha: formPermuta.fecha,
-        fechaPago: formPermuta.fechaPago || null,
-        valorEquipoRecibido: Number(formPermuta.valorRecibido) || 0,
-        asesorId: formPermuta.asesorId || null,
-        notas: formPermuta.notas,
-      });
-      setPermutaModal(null);
-      const r = await api.get("/montacargas");     // cambian dos equipos: recargar flota
-      setMontas(r.data ?? []);
-    } catch (e: any) {
-      alert(e?.response?.data?.message ?? "No se pudo registrar la permuta.");
-    } finally {
-      setSavingPermuta(false);
-    }
-  }
-
   // Vista previa del IVA/total — el backend vuelve a calcular esto como fuente de verdad
-  // En permuta solo hay UNA diferencia de dinero; según cómo se pagó va a facturado o a efectivo/sin factura.
-  const permutaDif       = Number(formVenta.permutaDiferencia) || 0;
-  const previewFacturado = formVenta.permutaActiva ? (formVenta.permutaForma === "facturado" ? permutaDif : 0) : (Number(formVenta.montoFacturado) || 0);
-  const previewEfectivo  = formVenta.permutaActiva ? (formVenta.permutaForma && formVenta.permutaForma !== "facturado" ? permutaDif : 0) : (Number(formVenta.montoEfectivo) || 0);
-  const permutaValida    = !formVenta.permutaActiva ||
-    (!!(formVenta.permutaEquipoId || formVenta.permutaEquipoTexto.trim()) && !!formVenta.permutaForma && permutaDif > 0);
+  const previewFacturado = Number(formVenta.montoFacturado) || 0;
+  const previewEfectivo  = Number(formVenta.montoEfectivo) || 0;
   const previewIva       = previewFacturado * 0.16;
   const previewTotal     = previewFacturado + previewIva + previewEfectivo;
 
   async function confirmarVenta() {
     if (!ventaModal) return;
-    const facturado = previewFacturado;
-    const efectivo  = previewEfectivo;
+    const facturado = Number(formVenta.montoFacturado) || 0;
+    const efectivo  = Number(formVenta.montoEfectivo) || 0;
     if (facturado <= 0 && efectivo <= 0) return;
-    if (!permutaValida) return;
     setSavingVenta(true);
     try {
       const payload: any = {
@@ -415,14 +372,6 @@ export default function Montacargas() {
         fechaPago: formVenta.fechaPago || null,
         asesorId: formVenta.asesorId || null,
         notas: formVenta.notas,
-        permuta: formVenta.permutaActiva ? {
-          activa: true,
-          equipoRecibido: formVenta.permutaEquipoId || null,
-          equipoRecibidoTexto: formVenta.permutaEquipoTexto.trim(),
-          valorEquipoRecibido: Number(formVenta.permutaValor) || 0,
-          diferencia: permutaDif,
-          diferenciaForma: formVenta.permutaForma,
-        } : { activa: false },
       };
       if (formVenta.esClienteCatalogo) {
         payload.clienteId = formVenta.clienteId || null;
@@ -434,10 +383,6 @@ export default function Montacargas() {
         : await api.post(`/montacargas/${ventaModal._id}/vender`, payload);
       setMontas(prev => prev.map(m => m._id === data._id ? data : m));
       setVentaModal(null);
-      // La permuta puede cambiar el estatus de OTRO equipo (el que nos entregan): recargar la flota
-      if (formVenta.permutaActiva) {
-        try { const r = await api.get("/montacargas"); setMontas(r.data ?? []); } catch { /* se verá al recargar */ }
-      }
     } catch (e: any) {
       if (e?.response?.data?.message) alert(e.response.data.message);
     } finally {
@@ -565,6 +510,7 @@ export default function Montacargas() {
           <p className="page-subtitle">{totalActivos} equipos en flota · {totalVendidos} vendidos</p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-secondary" onClick={() => setEqModal(true)}>📋 Reporte de equipos</button>
           {canVerReporte && (
             <button className="btn btn-secondary" onClick={abrirReporte}>📊 Reporte de ventas</button>
           )}
@@ -636,15 +582,7 @@ export default function Montacargas() {
                   <tr key={m._id}>
                     <td style={{ fontFamily: "var(--font-head)", fontWeight: 700 }}>{m.numeroEconomico}</td>
                     <td><span style={{ fontWeight: 600 }}>{m.marca}</span>{m.modelo && <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}> {m.modelo}</span>}</td>
-                    <td>{m.venta?.cliente?.nombre ?? m.venta?.clienteNombre ?? <span style={{ color: "var(--text-muted)" }}>—</span>}
-                      {m.venta?.permuta?.activa && (
-                        <div style={{ fontSize: "0.68rem", color: "var(--accent)" }}>
-                          🔄 Permuta: {typeof m.venta.permuta.equipoRecibido === "object" && m.venta.permuta.equipoRecibido
-                            ? `${m.venta.permuta.equipoRecibido.numeroEconomico ?? ""} ${m.venta.permuta.equipoRecibido.marca ?? ""} ${m.venta.permuta.equipoRecibido.modelo ?? ""}`.trim()
-                            : (m.venta.permuta.equipoRecibidoTexto || "equipo recibido")}
-                        </div>
-                      )}
-                    </td>
+                    <td>{m.venta?.cliente?.nombre ?? m.venta?.clienteNombre ?? <span style={{ color: "var(--text-muted)" }}>—</span>}</td>
                     <td>{m.venta?.asesor?.nombre ?? <span style={{ color: "var(--text-muted)" }}>—</span>}</td>
                     <td>{fmt(m.venta?.fecha)}</td>
                     <td style={{ fontWeight: 700, color: "var(--green)" }}>
@@ -656,14 +594,13 @@ export default function Montacargas() {
                       )}
                     </td>
                     <td>
-                        <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                          <button className="btn btn-secondary btn-sm" onClick={() => setDetalleModal(m)} title="Ver detalle">👁️ Ver</button>
-                          <MenuAcciones acciones={[
-                            { icon: "🔄", label: "Permuta (me lo regresan)", onClick: () => abrirPermuta(m), hidden: !canPermuta },
-                            { icon: "✏️", label: "Editar venta",  onClick: () => abrirEditarVenta(m), hidden: !canEditarVenta },
-                            { icon: "↩️", label: "Deshacer venta", onClick: () => deshacerVenta(m),   hidden: !canEdit },
-                          ]} />
-                        </div>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        <button className="btn btn-secondary btn-sm" onClick={() => setDetalleModal(m)}>👁️</button>
+                        {canEditarVenta && (
+                          <button className="btn btn-secondary btn-sm" onClick={() => abrirEditarVenta(m)} title="Editar venta">✏️</button>
+                        )}
+                        {canEdit && <button className="btn btn-secondary btn-sm" onClick={() => deshacerVenta(m)} title="Deshacer venta">↩️</button>}
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -684,16 +621,21 @@ export default function Montacargas() {
                     <td>{m.costoMes ? `$${m.costoMes.toLocaleString()}` : "—"}</td>
                     <td>{m.precioVenta ? `$${m.precioVenta.toLocaleString()}` : "—"}</td>
                     <td>
-                        <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                          <button className="btn btn-secondary btn-sm" onClick={() => setDetalleModal(m)} title="Ver detalle">👁️ Ver</button>
-                          <MenuAcciones acciones={[
-                            { icon: "📋", label: "Historial de servicios", onClick: () => abrirHistorial(m), hidden: !canVerHistorial },
-                            { icon: "✏️", label: "Editar equipo",          onClick: () => openEdit(m),       hidden: !canEdit },
-                            { icon: "👤", label: "Asignar a cliente",      onClick: () => { setAsignarModal(m); setClienteSel(""); }, hidden: !(canEdit && m.estatus === "disponible") },
-                            { icon: "💰", label: "Marcar como vendido",    onClick: () => abrirVenta(m),     hidden: !(canEdit && m.estatus !== "vendido") },
-                            { icon: "🗑️", label: "Eliminar",               onClick: () => remove(m._id),     hidden: !canEdit, danger: true },
-                          ]} />
-                        </div>
+                      <div style={{ display: "flex", gap: 4 }}>
+                        <button className="btn btn-secondary btn-sm" onClick={() => setDetalleModal(m)}>👁️</button>
+                        {canVerHistorial && (
+                          <button className="btn btn-secondary btn-sm" onClick={() => abrirHistorial(m)} title="Historial de servicios">📋</button>
+                        )}
+                        {canEdit && <button className="btn btn-secondary btn-sm" onClick={() => openEdit(m)}>✏️</button>}
+                        {canEdit && m.estatus === "disponible" && (
+                          <button className="btn btn-primary btn-sm" onClick={() => { setAsignarModal(m); setClienteSel(""); }}>Asignar</button>
+                        )}
+                        {canEdit && m.estatus !== "vendido" && (
+                          <button className="btn btn-secondary btn-sm" style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.3)" }}
+                            onClick={() => abrirVenta(m)} title="Marcar como vendido">💰 Vender</button>
+                        )}
+                        {canEdit && <button className="btn btn-danger btn-sm" onClick={() => remove(m._id)}>🗑️</button>}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -871,7 +813,7 @@ export default function Montacargas() {
       )}
 
       {/* ── Modal marcar como vendido ── */}
-      {ventaModal && (canEdit || canEditarVenta || canPermuta) && (
+      {ventaModal && (canEdit || canEditarVenta) && (
         <div className="modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setVentaModal(null); }}>
           <div className="modal" style={{ maxWidth: 460 }}>
             <button className="modal-close" onClick={() => setVentaModal(null)}>✕</button>
@@ -885,72 +827,16 @@ export default function Montacargas() {
               </div>
             )}
             <div className="form-grid">
-              <div className="form-group span-2" style={{ margin: 0 }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-                  <input type="checkbox" checked={formVenta.permutaActiva}
-                    onChange={e => setFormVenta(p => ({ ...p, permutaActiva: e.target.checked }))}
-                    style={{ width: 16, height: 16, accentColor: "var(--accent)" }} />
-                  <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>🔄 Es permuta (el cliente entrega un equipo a cambio)</span>
-                </label>
+              <div className="form-group">
+                <label className="form-label">Monto facturado ($, sin IVA)</label>
+                <input className="form-input" type="number" min={0} value={formVenta.montoFacturado}
+                  onChange={e => setFormVenta(p => ({ ...p, montoFacturado: e.target.value }))} placeholder="Ej. 150000" autoFocus />
               </div>
-              {formVenta.permutaActiva ? (
-                <>
-                  <div className="form-group span-2">
-                    <label className="form-label">Equipo que nos entregan en permuta *</label>
-                    <select className="form-select" value={formVenta.permutaEquipoId}
-                      onChange={e => setFormVenta(p => ({ ...p, permutaEquipoId: e.target.value }))}>
-                      <option value="">Otro / no está en el catálogo…</option>
-                      {montas.filter(x => x._id !== ventaModal._id).map(x => (
-                        <option key={x._id} value={x._id}>{x.numeroEconomico} — {x.marca} {x.modelo}</option>
-                      ))}
-                    </select>
-                    <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                      Este equipo regresa a inventario: si estaba vendido, sale de "Vendidos" y queda Disponible.
-                    </span>
-                    {!formVenta.permutaEquipoId && (
-                      <input className="form-input" style={{ marginTop: 6 }} value={formVenta.permutaEquipoTexto}
-                        onChange={e => setFormVenta(p => ({ ...p, permutaEquipoTexto: e.target.value }))}
-                        placeholder="Describe el equipo: marca, modelo, serie…" />
-                    )}
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Valor del equipo recibido ($)</label>
-                    <input className="form-input" type="number" min={0} value={formVenta.permutaValor}
-                      onChange={e => setFormVenta(p => ({ ...p, permutaValor: e.target.value }))} placeholder="Opcional" />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Diferencia de dinero ($, sin IVA) *</label>
-                    <input className="form-input" type="number" min={0} value={formVenta.permutaDiferencia}
-                      onChange={e => setFormVenta(p => ({ ...p, permutaDiferencia: e.target.value }))} placeholder="Ej. 80000" autoFocus />
-                  </div>
-                  <div className="form-group span-2">
-                    <label className="form-label">¿Cómo se pagó la diferencia? *</label>
-                    <select className="form-select" value={formVenta.permutaForma}
-                      onChange={e => setFormVenta(p => ({ ...p, permutaForma: e.target.value as any }))}>
-                      <option value="">— Selecciona —</option>
-                      <option value="efectivo">Efectivo</option>
-                      <option value="transferencia">Transferencia (sin factura)</option>
-                      <option value="facturado">Facturado</option>
-                    </select>
-                    <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                      La comisión se calcula sobre la diferencia, antes de IVA. La fecha de venta es la de la factura nueva.
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="form-group">
-                    <label className="form-label">Monto facturado ($, sin IVA)</label>
-                    <input className="form-input" type="number" min={0} value={formVenta.montoFacturado}
-                      onChange={e => setFormVenta(p => ({ ...p, montoFacturado: e.target.value }))} placeholder="Ej. 150000" autoFocus />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Monto en efectivo / sin factura ($)</label>
-                    <input className="form-input" type="number" min={0} value={formVenta.montoEfectivo}
-                      onChange={e => setFormVenta(p => ({ ...p, montoEfectivo: e.target.value }))} placeholder="Ej. 20000" />
-                  </div>
-                </>
-              )}
+              <div className="form-group">
+                <label className="form-label">Monto en efectivo / sin factura ($)</label>
+                <input className="form-input" type="number" min={0} value={formVenta.montoEfectivo}
+                  onChange={e => setFormVenta(p => ({ ...p, montoEfectivo: e.target.value }))} placeholder="Ej. 20000" />
+              </div>
               {(previewFacturado > 0 || previewEfectivo > 0) && (
                 <div className="form-group span-2" style={{ margin: 0 }}>
                   <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", padding: "12px 14px", display: "flex", flexDirection: "column", gap: 4 }}>
@@ -992,28 +878,44 @@ export default function Montacargas() {
                 <label className="form-label">
                   Fecha de pago del cliente
                   <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 400, marginLeft: 6 }}>
-                    (opcional — informativo; la comisión de equipos es 3% fijo y no depende de esta fecha)
+                    (opcional — desde aquí se calcula la comisión)
                   </span>
                 </label>
                 <input className="form-input" type="date" value={formVenta.fechaPago}
                   onChange={e => setFormVenta(p => ({ ...p, fechaPago: e.target.value }))} />
-                {(previewFacturado > 0 || previewEfectivo > 0) && (() => {
-                  // Equipos: 3% FIJO sobre (subtotal facturado SIN IVA + efectivo) (se asume cobrado al marcarse vendido).
-                  // Mismo criterio que reporteVentasEquipos.service.js.
-                  const baseComision = previewFacturado + previewEfectivo; // facturado sin IVA + efectivo
-                  const monto = Math.round(baseComision * 0.03 * 100) / 100;
+                {formVenta.fechaPago && formVenta.fecha && (() => {
+                  const dias = Math.round(
+                    (new Date(formVenta.fechaPago).getTime() - new Date(formVenta.fecha).getTime())
+                    / (1000 * 60 * 60 * 24)
+                  );
+                  const pct  = dias <= 30 ? 3.0 : dias <= 60 ? 2.0 : dias <= 90 ? 1.0 : 0.0;
+                  const base = (Number(formVenta.montoFacturado) || 0) * 1.16
+                             + (Number(formVenta.montoEfectivo)  || 0);
+                  const monto = Math.round(base * (pct / 100) * 100) / 100;
                   return (
                     <div style={{
                       marginTop: 6, padding: "8px 12px",
-                      background: "rgba(34,197,94,0.06)", border: "1px solid rgba(34,197,94,0.2)",
+                      background: pct > 0 ? "rgba(34,197,94,0.06)" : "rgba(239,68,68,0.06)",
+                      border: `1px solid ${pct > 0 ? "rgba(34,197,94,0.2)" : "rgba(239,68,68,0.2)"}`,
                       borderRadius: "var(--radius-sm)", fontSize: "0.78rem", lineHeight: 1.6,
                     }}>
-                      <strong style={{ color: "var(--green)" }}>3% de comisión</strong>
-                      <span style={{ color: "var(--text-muted)", marginLeft: 6 }}>
-                        ≈ ${monto.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
+                      <strong>{dias} días de cobro</strong>
+                      {" → "}
+                      <strong style={{ color: pct > 0 ? "var(--green)" : "var(--red)" }}>
+                        {pct}% de comisión
+                      </strong>
+                      {pct > 0 && base > 0 && (
+                        <span style={{ color: "var(--text-muted)", marginLeft: 6 }}>
+                          ≈ ${monto.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      )}
+                      {pct === 0 && (
+                        <span style={{ color: "var(--red)", marginLeft: 6 }}>
+                          requiere autorización de Dirección
+                        </span>
+                      )}
                       <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", marginTop: 2 }}>
-                        Calculada sobre ${baseComision.toLocaleString("es-MX", { minimumFractionDigits: 2 })} (subtotal facturado sin IVA + efectivo). El % final puede depender del margen bruto según la política vigente.
+                        ⚠ El % final depende también del margen bruto. Consulta la política de comisiones.
                       </div>
                     </div>
                   );
@@ -1054,7 +956,7 @@ export default function Montacargas() {
             <div className="modal-footer">
               <button className="btn btn-secondary" onClick={() => setVentaModal(null)}>Cancelar</button>
               <button className="btn btn-primary" onClick={confirmarVenta}
-                disabled={savingVenta || (previewFacturado <= 0 && previewEfectivo <= 0) || !permutaValida}
+                disabled={savingVenta || (previewFacturado <= 0 && previewEfectivo <= 0)}
                 style={{ background: "var(--green)", color: "#fff" }}>
                 {savingVenta ? "Guardando..." : modoEdicionVenta ? "✅ Guardar cambios" : "✅ Confirmar venta"}
               </button>
@@ -1063,103 +965,30 @@ export default function Montacargas() {
         </div>
       )}
 
-      {/* ── Modal permuta (desde equipo vendido) ── */}
-      {permutaModal && (
-        <div className="modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setPermutaModal(null); }}>
-          <div className="modal" style={{ maxWidth: 520 }}>
-            <button className="modal-close" onClick={() => setPermutaModal(null)}>✕</button>
-            <h2 className="modal-title">🔄 Permuta</h2>
-            <div style={{ padding: "10px 14px", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", fontSize: "0.85rem", marginBottom: 14 }}>
-              <div style={{ color: "var(--text-muted)", fontSize: "0.72rem", textTransform: "uppercase", letterSpacing: "0.06em" }}>Equipo que nos regresan</div>
-              <strong>{permutaModal.numeroEconomico}</strong> — {permutaModal.marca} {permutaModal.modelo}
-              <div style={{ color: "var(--text-muted)", fontSize: "0.78rem", marginTop: 2 }}>
-                Cliente: {permutaModal.venta?.cliente?.nombre ?? permutaModal.venta?.clienteNombre ?? "—"}
-              </div>
-              <div style={{ color: "var(--text-muted)", fontSize: "0.74rem", marginTop: 6 }}>
-                Este equipo sale de "Vendidos" y regresa a Disponible. Su venta anterior se anula.
-              </div>
+      {/* ── Modal reporte de equipos ── */}
+      {eqModal && (
+        <div className="modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setEqModal(false); }}>
+          <div className="modal" style={{ maxWidth: 560, width: "94vw" }}>
+            <button className="modal-close" onClick={() => setEqModal(false)}>✕</button>
+            <h2 className="modal-title">📋 Reporte de equipos</h2>
+            <p style={{ color: "var(--text-muted, #64748b)", fontSize: 13, marginBottom: 14 }}>Elige qué equipos incluir y descarga el reporte.</p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              {SECCIONES.map(sec => {
+                const n = montas.filter(m => m.estatus === sec.k).length;
+                const on = eqSel.includes(sec.k);
+                return (
+                  <button key={sec.k} type="button"
+                    onClick={() => setEqSel(v => on ? v.filter(x => x !== sec.k) : [...v, sec.k])}
+                    style={{ textAlign: "left", cursor: "pointer", padding: "12px 14px", borderRadius: 12, border: `2px solid ${on ? sec.color : "rgba(148,163,184,.4)"}`, background: on ? sec.color + "18" : "transparent", color: "inherit", opacity: on ? 1 : .55 }}>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: sec.color, lineHeight: 1.1 }}>{n}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, marginTop: 2 }}>{on ? "✓ " : ""}{sec.titulo}</div>
+                  </button>
+                );
+              })}
             </div>
-            <div className="form-grid">
-              <div className="form-group span-2">
-                <label className="form-label">Equipo que sale en su lugar *</label>
-                <select className="form-select" value={formPermuta.nuevoId}
-                  onChange={e => setFormPermuta(p => ({ ...p, nuevoId: e.target.value }))}>
-                  <option value="">— Selecciona un equipo disponible —</option>
-                  {montas.filter(x => x.estatus === "disponible" && x._id !== permutaModal._id).map(x => (
-                    <option key={x._id} value={x._id}>{x.numeroEconomico} — {x.marca} {x.modelo}{x.precioVenta ? ` ($${x.precioVenta.toLocaleString("es-MX")})` : ""}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label">Valor del equipo que regresa ($)</label>
-                <input className="form-input" type="number" min={0} value={formPermuta.valorRecibido}
-                  onChange={e => setFormPermuta(p => ({ ...p, valorRecibido: e.target.value }))} placeholder="Opcional" />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Diferencia de dinero ($, sin IVA) *</label>
-                <input className="form-input" type="number" min={0} value={formPermuta.diferencia}
-                  onChange={e => setFormPermuta(p => ({ ...p, diferencia: e.target.value }))} placeholder="Ej. 80000" autoFocus />
-              </div>
-              <div className="form-group span-2">
-                <label className="form-label">¿Cómo se pagó la diferencia? *</label>
-                <select className="form-select" value={formPermuta.forma}
-                  onChange={e => setFormPermuta(p => ({ ...p, forma: e.target.value as any }))}>
-                  <option value="">— Selecciona —</option>
-                  <option value="efectivo">Efectivo</option>
-                  <option value="transferencia">Transferencia (sin factura)</option>
-                  <option value="facturado">Facturado</option>
-                </select>
-              </div>
-              {formPermuta.forma === "facturado" && (
-                <div className="form-group span-2">
-                  <label className="form-label">No. de factura nueva</label>
-                  <input className="form-input" value={formPermuta.numeroFactura}
-                    onChange={e => setFormPermuta(p => ({ ...p, numeroFactura: e.target.value }))} placeholder="Ej. A-1234" />
-                </div>
-              )}
-              <div className="form-group">
-                <label className="form-label">Fecha de venta (factura nueva) *</label>
-                <input className="form-input" type="date" value={formPermuta.fecha}
-                  onChange={e => setFormPermuta(p => ({ ...p, fecha: e.target.value }))} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Fecha de pago (opcional)</label>
-                <input className="form-input" type="date" value={formPermuta.fechaPago}
-                  onChange={e => setFormPermuta(p => ({ ...p, fechaPago: e.target.value }))} />
-              </div>
-              <div className="form-group span-2">
-                <label className="form-label">Asesor</label>
-                <select className="form-select" value={formPermuta.asesorId}
-                  onChange={e => setFormPermuta(p => ({ ...p, asesorId: e.target.value }))}>
-                  <option value="">Sin asesor</option>
-                  {asesores.map(a => <option key={a._id} value={a._id}>{a.nombre}</option>)}
-                </select>
-              </div>
-              <div className="form-group span-2">
-                <label className="form-label">Notas (opcional)</label>
-                <textarea className="form-textarea" rows={2} value={formPermuta.notas}
-                  onChange={e => setFormPermuta(p => ({ ...p, notas: e.target.value }))} />
-              </div>
-              {perDif > 0 && (
-                <div className="form-group span-2" style={{ margin: 0 }}>
-                  <div style={{ padding: "8px 12px", background: "rgba(34,197,94,0.06)", border: "1px solid rgba(34,197,94,0.2)", borderRadius: "var(--radius-sm)", fontSize: "0.78rem" }}>
-                    <strong style={{ color: "var(--green)" }}>3% de comisión</strong>
-                    <span style={{ color: "var(--text-muted)", marginLeft: 6 }}>
-                      ≈ ${(Math.round(perDif * 0.03 * 100) / 100).toLocaleString("es-MX", { minimumFractionDigits: 2 })}
-                    </span>
-                    <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", marginTop: 2 }}>
-                      Sobre la diferencia (${perDif.toLocaleString("es-MX", { minimumFractionDigits: 2 })}), antes de IVA.
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button className="btn btn-secondary" onClick={() => setPermutaModal(null)}>Cancelar</button>
-              <button className="btn btn-primary" onClick={confirmarPermuta} disabled={savingPermuta || !perOk}
-                style={{ background: "var(--green)", color: "#fff" }}>
-                {savingPermuta ? "Guardando..." : "✅ Confirmar permuta"}
-              </button>
+            <div style={{ display: "flex", gap: 8, marginTop: 18, justifyContent: "flex-end", flexWrap: "wrap" }}>
+              <button className="btn btn-secondary" disabled={!eqSel.length || eqBusy} onClick={() => bajarEq("xls")}>⬇ Excel (CSV)</button>
+              <button className="btn btn-primary" disabled={!eqSel.length || eqBusy} onClick={() => bajarEq("pdf")}>{eqBusy ? "Generando…" : "⬇ Descargar PDF"}</button>
             </div>
           </div>
         </div>

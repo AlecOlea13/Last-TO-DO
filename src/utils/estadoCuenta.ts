@@ -237,7 +237,7 @@ function htmlCompleto(d: CompletoReporte, fechaCorte: string, periodo: string) {
 }
 
 // ── HTML → PDF (corta entre filas, nunca a media fila) ─────
-async function htmlAPdf(html: string, archivo: string, ancho: number, orient: "portrait" | "landscape") {
+export async function htmlAPdf(html: string, archivo: string, ancho: number, orient: "portrait" | "landscape") {
   const iframe = document.createElement("iframe");
   iframe.style.cssText = `position:fixed;top:-9999px;left:-9999px;width:${ancho}px;height:1px;border:none;visibility:hidden;`;
   document.body.appendChild(iframe);
