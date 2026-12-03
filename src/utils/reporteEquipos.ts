@@ -104,15 +104,119 @@ export function descargarReporteEquipos(filas: FilaEquipo[], incluir?: EstatusEq
   return htmlAPdf(htmlReporte(filas, incluir), `Reporte-de-equipos-${hoy()}.pdf`, 1100, "landscape");
 }
 
-export function descargarEquiposExcel(filas: FilaEquipo[], incluir?: EstatusEquipo[]) {
+export async function descargarEquiposExcel(filas: FilaEquipo[], incluir?: EstatusEquipo[]) {
+  const ExcelJS: any = (await import("exceljs")).default ?? (await import("exceljs"));
   const grupos = agrupar(filas, incluir);
-  const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = [["Estatus", "No. económico", "Marca", "Modelo", "Tipo", "Capacidad", "Serie", "Horómetro", "Cliente / Comprador", "Detalle venta", "Renta mensual / Importe"].map(q).join(",")];
-  for (const g of grupos) for (const f of g.filas)
-    rows.push([g.titulo, f.numeroEconomico, f.marca, f.modelo, f.tipo, f.capacidad, f.serie, f.horometro ?? "", f.cliente, f.detalle, f.monto].map(q).join(","));
-  const blob = new Blob(["﻿" + rows.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "PIPSA Montacargas";
+  const hex = (c: string) => "FF" + c.replace("#", "").toUpperCase();
+  const borde = { style: "thin", color: { argb: "FFE2E8F0" } };
+  const bordes = { top: borde, left: borde, bottom: borde, right: borde };
+
+  // ── Resumen ──
+  const r = wb.addWorksheet("Resumen", { views: [{ showGridLines: false }] });
+  r.columns = [{ width: 3 }, { width: 26 }, { width: 14 }, { width: 14 }, { width: 40 }];
+  r.mergeCells("B2:E2");
+  r.getCell("B2").value = "REPORTE DE EQUIPOS";
+  r.getCell("B2").font = { name: "Calibri", size: 22, bold: true, color: { argb: "FF0F172A" } };
+  r.getRow(2).height = 34;
+  r.mergeCells("B3:E3");
+  r.getCell("B3").value = `Inventario de montacargas · ${new Date().toLocaleDateString("es-MX", { day: "2-digit", month: "long", year: "numeric" })}`;
+  r.getCell("B3").font = { size: 11, color: { argb: "FF64748B" } };
+  ["B", "C", "D", "E"].forEach(c => { r.getCell(`${c}4`).border = { bottom: { style: "thick", color: { argb: "FFF59E0B" } } }; });
+  r.getCell("B6").value = "Estatus"; r.getCell("C6").value = "Equipos"; r.getCell("D6").value = "% del total";
+  ["B6", "C6", "D6"].forEach(a => {
+    const c = r.getCell(a);
+    c.font = { bold: true, color: { argb: "FFFFFFFF" } };
+    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F172A" } };
+    c.alignment = { horizontal: a === "B6" ? "left" : "center", vertical: "middle" };
+  });
+  r.getRow(6).height = 22;
+  const total = grupos.reduce((a, g) => a + g.filas.length, 0);
+  grupos.forEach((g, i) => {
+    const row = 7 + i;
+    r.getCell(`B${row}`).value = `${g.icono}  ${g.titulo}`;
+    r.getCell(`B${row}`).font = { bold: true, color: { argb: hex(g.color) } };
+    r.getCell(`B${row}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: hex(g.color) + "" } };
+    r.getCell(`B${row}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+    r.getCell(`C${row}`).value = g.filas.length;
+    r.getCell(`D${row}`).value = total ? g.filas.length / total : 0;
+    r.getCell(`D${row}`).numFmt = "0%";
+    ["C", "D"].forEach(c => { r.getCell(`${c}${row}`).alignment = { horizontal: "center" }; r.getCell(`${c}${row}`).font = { bold: true, size: 12 }; });
+    ["B", "C", "D"].forEach(c => { r.getCell(`${c}${row}`).border = { ...bordes, left: c === "B" ? { style: "thick", color: { argb: hex(g.color) } } : borde }; });
+    r.getRow(row).height = 22;
+  });
+  const rt = 7 + grupos.length;
+  r.getCell(`B${rt}`).value = "TOTAL";
+  r.getCell(`C${rt}`).value = total;
+  ["B", "C", "D"].forEach(c => {
+    const cell = r.getCell(`${c}${rt}`);
+    cell.font = { bold: true, size: 12 };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEF3C7" } };
+    cell.border = { top: { style: "medium", color: { argb: "FFF59E0B" } } };
+  });
+  r.getCell(`C${rt}`).alignment = { horizontal: "center" };
+  r.getRow(rt).height = 24;
+
+  // ── Una hoja por estatus ──
+  for (const g of grupos) {
+    const ws = wb.addWorksheet(g.titulo, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }], properties: { tabColor: { argb: hex(g.color) } } });
+    const conCli = g.k === "rentado" || g.k === "vendido";
+    const cols: { h: string; w: number; k: string; al?: string }[] = [
+      { h: "No. económico", w: 16, k: "numeroEconomico", al: "center" },
+      { h: "Marca", w: 16, k: "marca" },
+      { h: "Modelo", w: 22, k: "modelo" },
+      { h: "Tipo", w: 13, k: "tipo", al: "center" },
+      { h: "Capacidad", w: 14, k: "capacidad", al: "center" },
+      { h: "Serie", w: 22, k: "serie" },
+      { h: "Horómetro (h)", w: 15, k: "horometro", al: "right" },
+    ];
+    if (conCli) cols.push({ h: g.k === "vendido" ? "Comprador" : "Cliente", w: 34, k: "cliente" });
+    if (g.k === "vendido") cols.push({ h: "Venta", w: 26, k: "detalle" });
+    if (g.k === "rentado") cols.push({ h: "Renta mensual", w: 17, k: "monto", al: "right" });
+    if (g.k === "vendido") cols.push({ h: "Importe venta", w: 17, k: "monto", al: "right" });
+    ws.columns = cols.map(c => ({ width: c.w }));
+    const last = String.fromCharCode(64 + cols.length);
+    ws.mergeCells(`A1:${last}1`);
+    const t = ws.getCell("A1");
+    t.value = `${g.icono}  ${g.titulo.toUpperCase()}  ·  ${g.filas.length} equipo${g.filas.length === 1 ? "" : "s"}`;
+    t.font = { size: 15, bold: true, color: { argb: "FFFFFFFF" } };
+    t.fill = { type: "pattern", pattern: "solid", fgColor: { argb: hex(g.color) } };
+    t.alignment = { vertical: "middle", indent: 1 };
+    ws.getRow(1).height = 32;
+    ws.getRow(2).height = 6;
+    ws.getRow(3).height = 4;
+    const hr = ws.getRow(4);
+    hr.values = cols.map(c => c.h);
+    hr.height = 24;
+    hr.eachCell((c: any, n: number) => {
+      c.font = { bold: true, size: 10, color: { argb: "FF334155" } };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
+      c.alignment = { horizontal: (cols[n - 1].al as any) || "left", vertical: "middle", indent: 0 };
+      c.border = { bottom: { style: "medium", color: { argb: hex(g.color) } } };
+    });
+    g.filas.forEach((f, i) => {
+      const row = ws.addRow(cols.map(c => c.k === "horometro" ? (f.horometro ?? "") : ((f as any)[c.k] || "—")));
+      row.height = 21;
+      row.eachCell((c: any, n: number) => {
+        const col = cols[n - 1];
+        c.alignment = { horizontal: (col.al as any) || "left", vertical: "middle", indent: col.al ? 0 : 1 };
+        c.border = bordes;
+        c.font = { size: 11, bold: col.k === "numeroEconomico", color: { argb: col.k === "serie" ? "FF64748B" : "FF1E293B" } };
+        if (i % 2) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+        if (col.k === "horometro") c.numFmt = '#,##0" h"';
+        if (col.k === "monto") c.font = { size: 11, bold: true, color: { argb: "FF0F172A" } };
+      });
+    });
+    if (!g.filas.length) { const row = ws.addRow(["Sin equipos"]); row.getCell(1).font = { italic: true, color: { argb: "FF94A3B8" } }; }
+    ws.autoFilter = { from: "A4", to: `${last}4` };
+    ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = `Reporte-de-equipos-${hoy()}.csv`;
+  a.href = URL.createObjectURL(blob); a.download = `Reporte-de-equipos-${hoy()}.xlsx`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

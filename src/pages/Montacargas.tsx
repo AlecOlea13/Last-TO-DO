@@ -178,6 +178,33 @@ export default function Montacargas() {
   const [eqSel, setEqSel] = useState<EstatusEquipo[]>(["disponible", "rentado", "taller", "mantenimiento", "vendido"]);
   const [eqBusy, setEqBusy] = useState(false);
 
+  // ── Capacidades masivas ──
+  const [capModal, setCapModal] = useState(false);
+  const [capVals, setCapVals] = useState<Record<string, string>>({});
+  const [capSoloFalta, setCapSoloFalta] = useState(true);
+  const [capSaving, setCapSaving] = useState(false);
+  const CAP_RAPIDAS = ["2000 lbs", "3000 lbs", "4000 lbs", "5000 lbs", "6000 lbs", "8000 lbs"];
+  function abrirCapacidades() {
+    const v: Record<string, string> = {};
+    montas.forEach(m => { v[m._id] = m.capacidad || ""; });
+    setCapVals(v); setCapModal(true);
+  }
+  // Normaliza: "5000" → "5000 lbs"
+  const normCap = (t: string) => { const x = t.trim(); return /^\d+([.,]\d+)?$/.test(x) ? `${x} lbs` : x; };
+  async function guardarCapacidades() {
+    const cambios = montas.filter(m => normCap(capVals[m._id] ?? "") !== (m.capacidad || ""));
+    if (!cambios.length) { setCapModal(false); return; }
+    setCapSaving(true);
+    try {
+      await Promise.all(cambios.map(m => api.put(`/montacargas/${m._id}`, { capacidad: normCap(capVals[m._id] ?? "") })));
+      await load();
+      setCapModal(false);
+      alert(`✅ Capacidad actualizada en ${cambios.length} equipo${cambios.length !== 1 ? "s" : ""}`);
+    } catch (e: any) {
+      alert(e?.response?.data?.message || "Error guardando capacidades");
+    } finally { setCapSaving(false); }
+  }
+
   const TIPOS_EQ: Record<string, string> = { electrico: "Eléctrico", gas: "Gas LP", gas_lp: "Gas LP", diesel: "Diésel" };
   const mxn = (n?: number) => (n ? n.toLocaleString("es-MX", { style: "currency", currency: "MXN" }) : "");
   const filasEquipos = (): FilaEquipo[] => montas.map(m => ({
@@ -196,7 +223,7 @@ export default function Montacargas() {
     setEqBusy(true);
     try {
       if (tipo === "pdf") await descargarReporteEquipos(filasEquipos(), eqSel);
-      else descargarEquiposExcel(filasEquipos(), eqSel);
+      else await descargarEquiposExcel(filasEquipos(), eqSel);
     } finally { setEqBusy(false); }
   }
   const [repDesde, setRepDesde]         = useState(() => {
@@ -511,6 +538,7 @@ export default function Montacargas() {
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button className="btn btn-secondary" onClick={() => setEqModal(true)}>📋 Reporte de equipos</button>
+          {canEdit && <button className="btn btn-secondary" onClick={abrirCapacidades}>🏋️ Capacidades</button>}
           {canVerReporte && (
             <button className="btn btn-secondary" onClick={abrirReporte}>📊 Reporte de ventas</button>
           )}
@@ -965,6 +993,54 @@ export default function Montacargas() {
         </div>
       )}
 
+      {/* ── Modal capacidades masivas ── */}
+      {capModal && (
+        <div className="modal-overlay">
+          <div className="modal" style={{ maxWidth: 720, width: "94vw", maxHeight: "90vh", display: "flex", flexDirection: "column" }}>
+            <button className="modal-close" onClick={() => setCapModal(false)}>✕</button>
+            <h2 className="modal-title">🏋️ Capacidad de los equipos</h2>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 13, cursor: "pointer" }}>
+                <input type="checkbox" checked={capSoloFalta} onChange={e => setCapSoloFalta(e.target.checked)} /> Solo los que no tienen capacidad
+              </label>
+              <span style={{ marginLeft: "auto", fontSize: 12, opacity: .7 }}>
+                {montas.filter(m => !(capVals[m._id] ?? "").trim()).length} sin capacidad
+              </span>
+            </div>
+            <div style={{ overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: 8, paddingRight: 4 }}>
+              {[...montas]
+                .filter(m => !capSoloFalta || !(m.capacidad || "").trim())
+                .sort((a, b) => a.numeroEconomico.localeCompare(b.numeroEconomico, "es", { numeric: true }))
+                .map(m => (
+                  <div key={m._id} style={{ display: "grid", gridTemplateColumns: "110px 1fr", gap: 10, alignItems: "center", padding: "8px 10px", borderRadius: 10, border: "1px solid rgba(148,163,184,.3)" }}>
+                    <div>
+                      <div style={{ fontWeight: 800 }}>{m.numeroEconomico}</div>
+                      <div style={{ fontSize: 11, opacity: .65 }}>{[m.marca, m.modelo].filter(Boolean).join(" ") || "—"}</div>
+                    </div>
+                    <div>
+                      <input className="form-input" value={capVals[m._id] ?? ""} placeholder="Ej. 5000 lbs"
+                        onChange={e => setCapVals(v => ({ ...v, [m._id]: e.target.value }))} />
+                      <div style={{ display: "flex", gap: 5, marginTop: 6, flexWrap: "wrap" }}>
+                        {CAP_RAPIDAS.map(c => (
+                          <button key={c} type="button" onClick={() => setCapVals(v => ({ ...v, [m._id]: c }))}
+                            style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, cursor: "pointer", border: "1px solid rgba(148,163,184,.5)", background: capVals[m._id] === c ? "rgba(245,158,11,.25)" : "transparent", color: "inherit" }}>{c}</button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              {!montas.filter(m => !capSoloFalta || !(m.capacidad || "").trim()).length && (
+                <p style={{ textAlign: "center", opacity: .6, padding: 20 }}>Todos los equipos ya tienen capacidad 🎉</p>
+              )}
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+              <button className="btn btn-secondary" onClick={() => setCapModal(false)}>Cancelar</button>
+              <button className="btn btn-primary" disabled={capSaving} onClick={guardarCapacidades}>{capSaving ? "Guardando…" : "Guardar capacidades"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── Modal reporte de equipos ── */}
       {eqModal && (
         <div className="modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setEqModal(false); }}>
@@ -987,7 +1063,7 @@ export default function Montacargas() {
               })}
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 18, justifyContent: "flex-end", flexWrap: "wrap" }}>
-              <button className="btn btn-secondary" disabled={!eqSel.length || eqBusy} onClick={() => bajarEq("xls")}>⬇ Excel (CSV)</button>
+              <button className="btn btn-secondary" disabled={!eqSel.length || eqBusy} onClick={() => bajarEq("xls")}>⬇ Descargar Excel</button>
               <button className="btn btn-primary" disabled={!eqSel.length || eqBusy} onClick={() => bajarEq("pdf")}>{eqBusy ? "Generando…" : "⬇ Descargar PDF"}</button>
             </div>
           </div>
