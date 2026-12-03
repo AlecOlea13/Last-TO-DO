@@ -370,8 +370,33 @@ export default function CuentasCobrar() {
                 incluir:         !!rentaMatch,
               };
             });
-            setRenovacionItems(items);
-            setModalRentaDetectada({ clienteNombre: rentaData.clienteNombre, items });
+            // ── Renovación AUTOMÁTICA: solo cuando el match es seguro
+            //    (número económico exacto + fecha fin leída del concepto + fecha
+            //    posterior a la vigencia actual). Lo dudoso sigue pidiendo confirmación.
+            const esSeguro = (i: RenovacionItem) =>
+              !!i.renta && i.numeroEconomico !== "—" && !!i.fechaFin &&
+              (!i.renta.fechaFin || i.fechaFin > i.renta.fechaFin.slice(0, 10));
+            const auto = items.filter(esSeguro);
+            const autoOk: RenovacionItem[] = [];
+            for (const it of auto) {
+              try {
+                await api.post(`/rentas/${it.renta!._id}/renovar`, {
+                  fechaFinNueva:      it.fechaFin,
+                  precioMensualNuevo: it.precioConcepto,
+                  notas:              "Renovación automática desde factura",
+                });
+                autoOk.push(it);
+              } catch (err) { console.error("Error renovando automáticamente:", err); }
+            }
+            const pendientes = items.filter(i => !autoOk.includes(i));
+            if (autoOk.length) {
+              alert(`✅ ${autoOk.length} renta${autoOk.length !== 1 ? "s" : ""} renovada${autoOk.length !== 1 ? "s" : ""} automáticamente:\n` +
+                autoOk.map(i => `• #${i.numeroEconomico} hasta ${i.fechaFin}`).join("\n"));
+            }
+            if (pendientes.length) {
+              setRenovacionItems(pendientes);
+              setModalRentaDetectada({ clienteNombre: rentaData.clienteNombre, items: pendientes });
+            }
 
             // ── Vincula el CxC recién creado con la Renta detectada por número
             //    económico, para que el reporte de comisiones pueda saber cuándo
