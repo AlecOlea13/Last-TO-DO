@@ -332,6 +332,16 @@ export default function CuentasCobrar() {
       const mesNum = meses[mes.toLowerCase()];
       if (mesNum) return `${anio}-${mesNum}-${dia.padStart(2, "0")}`;
     }
+    // "por el mes de Noviembre 2026" / "del mes de noviembre de 2026" → último día del mes
+    const pm = descripcion.match(/mes\s+de\s+([a-záéíóú]+)\s+(?:de(?:l)?\s+)?(\d{4})/i);
+    if (pm && meses[pm[1].toLowerCase()]) {
+      const y = +pm[2], m = +meses[pm[1].toLowerCase()];
+      const ultimo = new Date(y, m, 0).getDate();
+      return `${y}-${String(m).padStart(2, "0")}-${String(ultimo).padStart(2, "0")}`;
+    }
+    // "... al 31/12/2026"
+    const pd = descripcion.match(/al\s+(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/i);
+    if (pd) return `${pd[3]}-${pd[2].padStart(2, "0")}-${pd[1].padStart(2, "0")}`;
     return "";
   }
 
