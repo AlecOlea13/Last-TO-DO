@@ -8,7 +8,7 @@ const RAZON_SOCIAL = "EQUIPOS INDUSTRIALES Y MONTACARGAS DE GUADALAJARA S. DE R.
 
 // Términos comerciales por defecto (editables aquí)
 const VIGENCIA_DIAS = 15;
-const CONDICIONES_PAGO = "100% con su pedido y O.C.";
+const CONDICIONES_PAGO = "30% de anticipo y 70% restante contra aviso de entrega.";
 
 export type EquipoNuevo = {
   id: string;
@@ -82,13 +82,12 @@ body{font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:#1e293b;background:
 .titulo{margin:14px 0 8px;padding:9px 14px;background:#0f172a;color:#fff;font-weight:800;font-size:13px;letter-spacing:.03em;text-align:center;border-radius:8px;border-bottom:3px solid #f59e0b}
 .ficha{display:flex;gap:18px;align-items:flex-start}
 .specs{flex:1;border-collapse:collapse}
-.specs td{padding:4px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+.specs td{padding:2px 8px;vertical-align:top}
 .specs td:first-child{font-weight:700;color:#475569;width:42%}
-.specs tr:nth-child(even) td{background:#f8fafc}
 .foto{width:250px;flex:none;border:1px solid #e2e8f0;border-radius:10px;padding:8px;background:#fff}
 .foto img{width:100%;height:auto;max-height:230px;object-fit:contain;display:block;border-radius:6px}
 .precio{margin:12px 0 2px;display:flex;justify-content:flex-end}
-.precio div{background:#fde047;border:2px solid #ca8a04;border-radius:8px;padding:10px 20px;font-weight:900;font-size:17px;color:#0f172a;letter-spacing:.01em}
+.precio div{background:#fff;border:2px solid #0f172a;border-radius:8px;padding:9px 20px;font-weight:900;font-size:17px;color:#0f172a;letter-spacing:.01em}
 .precio small{font-size:11px;font-weight:700}
 .sec{margin:12px 0 4px;text-align:center;font-weight:800;letter-spacing:.12em;font-size:12px;color:#0f172a;border-bottom:1px solid #cbd5e1;padding-bottom:5px}
 .term{width:100%;border-collapse:collapse}
@@ -136,11 +135,11 @@ export function htmlFichaEquipoNuevo(c: CotFicha, e: EquipoNuevo, imagenCot?: st
   <div class="precio"><div>PRECIO CONTADO: $ ${precioTxt} <small>${moneda === "USD" ? "Dlls" : "M.N."} + I.V.A.</small></div></div>
   <div class="sec">TÉRMINOS COMERCIALES</div>
   <table class="term">
-    <tr><td>PRECIO:</td><td>Están en ${monedaTxt} y se aumentará el 16% de IVA.</td></tr>
+    <tr><td>PRECIO:</td><td>Están en ${monedaTxt} y se aumentará el 16% de IVA. Precio <b>LAB PIPSA Montacargas</b>.</td></tr>
     <tr><td>TIEMPO DE ENTREGA:</td><td><b>${e.entregaDias} días</b> a partir de su pedido y anticipo, salvo previa venta.</td></tr>
     <tr><td>CONDICIONES DE PAGO:</td><td>${esc(CONDICIONES_PAGO)}</td></tr>
     <tr><td>VIGENCIA DE COTIZACIÓN:</td><td>${VIGENCIA_DIAS} días a partir de la fecha de este documento.</td></tr>
-    <tr><td>LUGAR DE ENTREGA:</td><td>LAB nuestra sucursal ${esc((c.lugar || "Tlaquepaque, Jalisco").replace(/\.+$/, ""))}.</td></tr>
+    <tr><td>LUGAR DE ENTREGA:</td><td>LAB PIPSA Montacargas, ${esc((c.lugar || "Tlaquepaque, Jalisco").replace(/\.+$/, ""))}.</td></tr>
   </table>
   <p class="legal">Nuestros precios no incluyen I.V.A.${moneda === "USD" ? ", están dados en dólares americanos, pueden ser pagados en moneda nacional al tipo de cambio del DOF de la fecha de pago" : ""}; precios sujetos a cambio sin previo aviso.</p>
   <p class="legal">Sin más por el momento y en espera de vernos favorecidos con su pedido, me despido y quedo a sus apreciables órdenes para cualquier duda o aclaración al respecto.</p>
