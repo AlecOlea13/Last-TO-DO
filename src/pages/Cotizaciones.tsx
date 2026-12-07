@@ -4,6 +4,7 @@ import "../glass.css";
 import CotizacionesAnalisis from "../components/CotizacionesAnalisis";
 import { api } from "../api";
 import { generarReporte, descargarPDF } from "../utils/generarReporte";
+import { EQUIPOS_NUEVOS, buscarEquipoNuevo, descargarFichaEquipoNuevo } from "../utils/fichaEquipoNuevo";
 
 type SubConcepto = { descripcion: string; precio: number };
 type Item = {
@@ -702,6 +703,24 @@ export default function Cotizaciones() {
   const esRefacciones        = form.tipo === "refacciones";
   const esCurso              = form.tipo === "curso";
 
+  // ── Equipo nuevo (catálogo): llena marca/modelo, concepto, precio, moneda y condiciones ──
+  function aplicarEquipoNuevo(id: string) {
+    const e = EQUIPOS_NUEVOS.find(x => x.id === id);
+    if (!e) return;
+    setMoneda(e.moneda);
+    setForm((p: any) => {
+      const base = p.items?.[0] ?? { ...emptyItem };
+      const descripcion = `Venta de Montacargas NUEVO ${e.marca} modelo ${e.modelo}`;
+      const items = [...(p.items ?? [])];
+      items[0] = { ...base, cantidad: base.cantidad || 1, descripcion, precioUnitario: e.precio, total: (base.cantidad || 1) * e.precio, subconceptos: [] };
+      return {
+        ...p, items, ...recalcTotales(items),
+        equipoMarca: e.marca, equipoModelo: e.modelo, montacargas: "",
+        condiciones: generarPlantillaCondiciones("venta", undefined, 15, e.entregaDias, false, e.moneda),
+      };
+    });
+  }
+
   function generarPlantilla() {
     setForm((p: any) => ({ ...p, condiciones: generarPlantillaCondiciones(form.tipo, form.tipoPeriodo, 30, 14, false, moneda) }));
   }
@@ -803,6 +822,15 @@ export default function Cotizaciones() {
             {form.cliente && montasDelCliente.length > 0 && !verTodosMontas && <p style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginBottom: 6 }}>Mostrando {montasDelCliente.length} equipo{montasDelCliente.length !== 1 ? "s" : ""} de este cliente</p>}
             {form.cliente && montasDelCliente.length === 0 && <p style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginBottom: 6 }}>Este cliente no tiene equipos asignados — mostrando todos</p>}
             <SearchableSelect value={form.montacargas} onChange={id => setForm((p: any) => ({ ...p, montacargas: id }))} options={montaOpts} placeholder="Escribe para buscar equipo..." renderLabel={opt => opt.label} />
+          </div>
+        )}
+
+        {form.tipo === "venta" && (
+          <div className="form-group span-2" style={{ background: "rgba(245,158,11,0.07)", border: "1px solid rgba(245,158,11,0.3)", borderRadius: "var(--radius-sm)", padding: 12 }}>
+            <p style={{ fontSize: "0.72rem", color: "var(--accent)", fontWeight: 700, textTransform: "uppercase", marginBottom: 8 }}>🆕 Equipo nuevo (catálogo) — llena concepto, precio y genera la ficha en PDF</p>
+            <Combobox value={EQUIPOS_NUEVOS.find(e => e.modelo === form.equipoModelo)?.id ?? ""} onChange={v => { if (v) aplicarEquipoNuevo(v); }}
+              options={EQUIPOS_NUEVOS.map(e => ({ value: e.id, label: `${e.marca} ${e.modelo}`, sub: `${e.moneda} $${e.precio.toLocaleString("en-US")} · entrega ${e.entregaDias} días` }))}
+              placeholder="Selecciona un equipo nuevo..." clearable />
           </div>
         )}
 
@@ -1223,6 +1251,7 @@ export default function Cotizaciones() {
 
                           {/* Menú ⋯ */}
                           <MenuAcciones items={[
+                            ...(buscarEquipoNuevo(c.equipoModelo) ? [{ label: "Ficha equipo nuevo (PDF)", icon: "📄", onClick: () => descargarFichaEquipoNuevo({ ...c, cliente: c.cliente ?? c.clienteOcasional, asesor: c.asesor ?? (miAsesor as any) }, buscarEquipoNuevo(c.equipoModelo)!) }] : []),
                             { label: "Ver cotización",  icon: "👁️", onClick: () => generarReporte({ ...c, cliente: c.cliente ?? c.clienteOcasional, cursoDC3: c.cursoDC3, moneda: c.moneda }) },
                             { label: "Editar",         icon: "✏️", onClick: () => openEdit(c) },
                             { label: "Clonar",         icon: "📋", onClick: () => clonar(c), disabled: saving },
