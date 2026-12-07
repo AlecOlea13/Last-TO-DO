@@ -1,4 +1,5 @@
 import { Ico, IcoEmoji } from "../components/GlassUI";
+import FelicitacionFiestas from "../components/FelicitacionFiestas";
 import "../glass.css";
 import { useEffect, useState, useRef } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -59,7 +60,8 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (rol === "cliente" && location.pathname === "/dashboard") {
-      navigate("/dashboard/auditoria", { replace: true });
+      const perms = JSON.parse(localStorage.getItem("permisos") ?? "[]") as string[];
+      navigate(perms.includes("auditoria") ? "/dashboard/auditoria" : "/dashboard/reportes-cliente", { replace: true });
     }
   }, [rol, location.pathname]);
 
@@ -149,7 +151,7 @@ export default function Dashboard() {
     { to:"/dashboard/cartera",       icon:"📊", label:"Cartera",              roles:["developer","gerencia","oficina"] },
     { to:"/dashboard/facturacion",   icon:"🧾", label:"Facturación",          roles:["developer","gerencia","oficina"] },
     { to:"/dashboard/proveedores",   icon:"🏭", label:"Proveedores",          roles:["developer","gerencia","oficina"] },
-    { to:"/dashboard/auditoria",     icon:"📁", label:"Auditoría",            roles:["developer","gerencia","cliente"] },
+    { to:"/dashboard/auditoria",     icon:"📁", label:"Auditoría",            roles:["developer","gerencia","cliente"], permiso:"auditoria" },
     { to:"/dashboard/reportes-cliente", icon:"📝", label:"Mis Reportes",      roles:["cliente"] },
     { to:"/dashboard/reportes-cliente", icon:"📝", label:"Reportes Clientes", roles:["developer","gerencia"] },
     { to:"/dashboard/portales",      icon:"🔑", label:"Portales",             roles:["developer","gerencia","oficina"] },
@@ -177,6 +179,7 @@ export default function Dashboard() {
       {/* ══ HALLOWEEN: capa global fija (fondo + luna + niebla) ══
            position:fixed → visible en TODOS los módulos          */}
       {HALLOWEEN_ENABLED && <HalloweenGlobalLayer />}
+      {rol === "cliente" && <FelicitacionFiestas nombre={nombre} />}
 
       <div className={`sidebar-overlay ${sidebarOpen ? "active" : ""}`} onClick={() => setSidebarOpen(false)} />
 

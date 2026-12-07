@@ -30,6 +30,8 @@ type Hallazgo = {
 export default function Auditoria() {
   const rol         = localStorage.getItem("rol") ?? "";
   const puedeEditar = ["developer", "gerencia"].includes(rol);
+  const permisos    = JSON.parse(localStorage.getItem("permisos") ?? "[]") as string[];
+  const tieneAcceso = ["developer", "gerencia"].includes(rol) || permisos.includes("auditoria");
 
   const [hallazgos, setHallazgos] = useState<Hallazgo[]>([]);
   const [loading, setLoading]     = useState(true);
@@ -38,7 +40,7 @@ export default function Auditoria() {
   const [notaTemp, setNotaTemp]   = useState<Record<string, string>>({});
   const fileRefs                  = useRef<Record<string, HTMLInputElement | null>>({});
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if (tieneAcceso) load(); else setLoading(false); }, []);
 
   async function load() {
     try {
@@ -144,6 +146,13 @@ export default function Auditoria() {
       </a>
     );
   }
+
+  if (!tieneAcceso) return (
+    <div className="empty-state" style={{ marginTop: 60 }}>
+      <span className="empty-icon">🔒</span>
+      <p>Esta sección no está habilitada para tu cuenta.</p>
+    </div>
+  );
 
   if (loading) return <div className="loading-state"><div className="spinner" /></div>;
 

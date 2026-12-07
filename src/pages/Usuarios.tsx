@@ -122,12 +122,16 @@ export default function Usuarios() {
     return new Date(date).toLocaleDateString("es-MX", { day: "2-digit", month: "short", year: "numeric" });
   }
 
-  const PERMISOS_DISPONIBLES = [
+  const PERMISOS_INTERNOS = [
     { key: "flota", label: "🚗 Flota", desc: "Acceso al módulo de camionetas y flota vehicular" },
   ];
+  const PERMISOS_CLIENTE = [
+    { key: "auditoria", label: "📁 Auditoría", desc: "Puede ver y descargar la documentación de la auditoría (solo clientes con auditoría, p. ej. Dicka)" },
+  ];
 
-  const mostrarPermisos  = ["oficina", "tecnico", "almacen", "supervisor_almacen"].includes(form.rol);
   const mostrarCliente   = form.rol === "cliente";
+  const PERMISOS_DISPONIBLES = mostrarCliente ? PERMISOS_CLIENTE : PERMISOS_INTERNOS;
+  const mostrarPermisos  = mostrarCliente || ["oficina", "tecnico", "almacen", "supervisor_almacen"].includes(form.rol);
 
   return (
     <>
@@ -247,7 +251,7 @@ export default function Usuarios() {
               <div className="form-group">
                 <label className="form-label">Rol *</label>
                 <select className="form-select" value={form.rol}
-                  onChange={e => setForm((p: any) => ({ ...p, rol: e.target.value, clienteRef: "" }))}>
+                  onChange={e => setForm((p: any) => ({ ...p, rol: e.target.value, clienteRef: "", permisos: [] }))}>
                   <option value="tecnico">Técnico</option>
                   <option value="almacen">Almacén</option>
                   <option value="supervisor_almacen">Supervisor de almacén</option>
