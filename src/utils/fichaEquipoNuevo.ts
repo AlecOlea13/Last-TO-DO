@@ -86,7 +86,7 @@ body{font-family:'Segoe UI',Helvetica,Arial,sans-serif;color:#1e293b;background:
 .specs td:first-child{font-weight:700;color:#475569;width:42%}
 .specs tr:nth-child(even) td{background:#f8fafc}
 .foto{width:250px;flex:none;border:1px solid #e2e8f0;border-radius:10px;padding:8px;background:#fff}
-.foto img{width:100%;height:auto;max-height:300px;object-fit:contain;display:block;border-radius:6px}
+.foto img{width:100%;height:auto;max-height:230px;object-fit:contain;display:block;border-radius:6px}
 .precio{margin:12px 0 2px;display:flex;justify-content:flex-end}
 .precio div{background:#fde047;border:2px solid #ca8a04;border-radius:8px;padding:10px 20px;font-weight:900;font-size:17px;color:#0f172a;letter-spacing:.01em}
 .precio small{font-size:11px;font-weight:700}
@@ -150,5 +150,5 @@ export function htmlFichaEquipoNuevo(c: CotFicha, e: EquipoNuevo, imagenCot?: st
 }
 
 export function descargarFichaEquipoNuevo(c: CotFicha, e: EquipoNuevo, imagenCot?: string) {
-  return htmlAPdf(htmlFichaEquipoNuevo(c, e, imagenCot), `Cotizacion-${slug(c.folio)}-${slug(e.marca + " " + e.modelo)}.pdf`, 794, "portrait");
+  return htmlAPdf(htmlFichaEquipoNuevo(c, e, imagenCot), `Cotizacion-${slug(c.folio)}-${slug(e.marca + " " + e.modelo)}.pdf`, 794, "portrait", true);
 }

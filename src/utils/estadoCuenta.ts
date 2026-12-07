@@ -237,7 +237,7 @@ function htmlCompleto(d: CompletoReporte, fechaCorte: string, periodo: string) {
 }
 
 // ── HTML → PDF (corta entre filas, nunca a media fila) ─────
-export async function htmlAPdf(html: string, archivo: string, ancho: number, orient: "portrait" | "landscape") {
+export async function htmlAPdf(html: string, archivo: string, ancho: number, orient: "portrait" | "landscape", unaPagina = false) {
   const iframe = document.createElement("iframe");
   iframe.style.cssText = `position:fixed;top:-9999px;left:-9999px;width:${ancho}px;height:1px;border:none;visibility:hidden;`;
   document.body.appendChild(iframe);
@@ -271,6 +271,15 @@ export async function htmlAPdf(html: string, archivo: string, ancho: number, ori
   const pageH = pdf.internal.pageSize.getHeight();
   const k = pageW / ancho;                 // pt por px CSS
   const pagCss = pageH / k;                // alto de página en px CSS
+
+  // Modo "una sola hoja": si el contenido se pasa, se reduce proporcionalmente para que quepa.
+  if (unaPagina) {
+    const f = Math.min(1, pagCss / alto);
+    const w = pageW * f, h = (alto * k) * f;
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.95), "JPEG", (pageW - w) / 2, 0, w, h);
+    pdf.save(archivo);
+    return;
+  }
 
   const trozos: [number, number][] = [];
   let ini = 0;

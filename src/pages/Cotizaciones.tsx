@@ -1246,12 +1246,15 @@ export default function Cotizaciones() {
                         <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
                           {/* Botón PDF siempre visible */}
                           <button className="btn btn-primary btn-sm"
-                            onClick={() => descargarPDF({ ...c, cliente: c.cliente ?? c.clienteOcasional, cursoDC3: c.cursoDC3, moneda: c.moneda })}
+                            onClick={() => {
+                              const eqNuevo = c.tipo === "venta" ? buscarEquipoNuevo(c.equipoModelo) : undefined;
+                              if (eqNuevo) descargarFichaEquipoNuevo({ ...c, cliente: c.cliente ?? c.clienteOcasional, asesor: c.asesor ?? (miAsesor as any) }, eqNuevo);
+                              else descargarPDF({ ...c, cliente: c.cliente ?? c.clienteOcasional, cursoDC3: c.cursoDC3, moneda: c.moneda });
+                            }}
                             title="Descargar PDF"><Ico name="download" size={14} /> PDF</button>
 
                           {/* Menú ⋯ */}
                           <MenuAcciones items={[
-                            ...(buscarEquipoNuevo(c.equipoModelo) ? [{ label: "Ficha equipo nuevo (PDF)", icon: "📄", onClick: () => descargarFichaEquipoNuevo({ ...c, cliente: c.cliente ?? c.clienteOcasional, asesor: c.asesor ?? (miAsesor as any) }, buscarEquipoNuevo(c.equipoModelo)!) }] : []),
                             { label: "Ver cotización",  icon: "👁️", onClick: () => generarReporte({ ...c, cliente: c.cliente ?? c.clienteOcasional, cursoDC3: c.cursoDC3, moneda: c.moneda }) },
                             { label: "Editar",         icon: "✏️", onClick: () => openEdit(c) },
                             { label: "Clonar",         icon: "📋", onClick: () => clonar(c), disabled: saving },
