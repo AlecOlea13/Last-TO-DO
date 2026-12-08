@@ -15,12 +15,12 @@ type Linea = {
   asesor: Asesor | null; creadoPor?: { _id: string; nombre: string } | null;
   fechaVenta: string | null; fechaPago: string | null; periodo: string;
   moneda: "MXN" | "USD"; subtotal: number; tipoCambio: number;
-  dias: number; porcentaje: number; comision: number; notas: string;
+  dias: number; porcentaje: number; comision: number; notas: string; parcial?: boolean;
 };
 type Origen = {
   origenRef: string; origenId: string; referencia: string; descripcion: string; factura?: string; cliente: string;
   asesor: string | null; asesorNombre: string; fechaVenta: string | null; fechaPago: string | null;
-  moneda: "MXN" | "USD"; subtotal: number;
+  moneda: "MXN" | "USD"; subtotal: number; parcialPrevio?: number; subtotalOriginal?: number;
 };
 type Resumen = { total: number; cantidad: number; porAsesor: { asesor: string; comision: number }[]; porTipo: Record<string, number> };
 
@@ -52,11 +52,11 @@ type Form = {
   _id?: string; tipo: Tipo; origenRef: string | null; origenId: string | null;
   referencia: string; descripcion: string; factura: string; cliente: string; asesor: string;
   fechaVenta: string; fechaPago: string; periodo: string;
-  moneda: "MXN" | "USD"; subtotal: string; dias: string; porcentaje: string; comision: string; notas: string;
+  moneda: "MXN" | "USD"; subtotal: string; dias: string; porcentaje: string; comision: string; notas: string; parcial: boolean;
 };
 const formVacio = (periodo: string, tipo: Tipo = "equipo"): Form => ({
   tipo, origenRef: null, origenId: null, referencia: "", descripcion: "", factura: "", cliente: "", asesor: "",
-  fechaVenta: "", fechaPago: "", periodo, moneda: "MXN", subtotal: "", dias: "", porcentaje: "", comision: "", notas: "",
+  fechaVenta: "", fechaPago: "", periodo, moneda: "MXN", subtotal: "", dias: "", porcentaje: "", comision: "", notas: "", parcial: false,
 });
 
 
@@ -247,13 +247,13 @@ export default function ReporteVentas() {
     let vivo = true;
     setCargandoOrig(true);
     const t = setTimeout(() => {
-      api.get("/comisiones/origenes", { params: { tipo: form.tipo, buscar: buscar || undefined } })
+      api.get("/comisiones/origenes", { params: { tipo: form.tipo, buscar: buscar || undefined, periodo: form.periodo || undefined } })
         .then(r => { if (vivo) setOrigenes(r.data ?? []); })
         .catch(() => { if (vivo) setOrigenes([]); })
         .finally(() => { if (vivo) setCargandoOrig(false); });
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
-  }, [modal, form.tipo, form._id, buscar]);
+  }, [modal, form.tipo, form._id, form.periodo, buscar]);
 
   function abrirNueva() {
     setForm({ ...formVacio(periodo), asesor: !esAdmin && miAsesor ? miAsesor._id : "" });
@@ -265,7 +265,7 @@ export default function ReporteVentas() {
       referencia: l.referencia, descripcion: l.descripcion, factura: l.factura ?? "", cliente: l.cliente, asesor: l.asesor?._id ?? "",
       fechaVenta: aInputFecha(l.fechaVenta), fechaPago: aInputFecha(l.fechaPago), periodo: l.periodo,
       moneda: l.moneda, subtotal: String(l.subtotal), dias: String(l.dias), porcentaje: String(l.porcentaje),
-      comision: String(l.comision), notas: l.notas,
+      comision: String(l.comision), notas: l.notas, parcial: !!l.parcial,
     });
     setErrForm(""); setComisionManual(true); setModal(true);
   }
@@ -278,7 +278,8 @@ export default function ReporteVentas() {
       ...form, origenRef: o.origenRef, origenId: o.origenId, referencia: o.referencia, descripcion: o.descripcion, factura: o.factura ?? "",
       cliente: o.cliente, asesor: !esAdmin && miAsesor ? miAsesor._id : (o.asesor ?? form.asesor), fechaVenta: fv, fechaPago: fp,
       moneda: o.moneda, subtotal: String(o.subtotal), dias: fv && fp ? String(dias) : "", porcentaje: fv && fp ? String(pct) : "",
-      comision: "",
+      comision: "", parcial: false,
+      notas: o.parcialPrevio ? `Pago restante · ya comisionado ${o.parcialPrevio.toLocaleString("es-MX")} ${o.moneda} en pago(s) anterior(es)` : form.notas,
     };
     f.comision = sugerida(f);
     setForm(f); setComisionManual(false);
@@ -390,6 +391,7 @@ export default function ReporteVentas() {
         .rv-table tr:last-child td { border-bottom:none; }
         .rv-r { text-align:right !important; }
         .rv-sub { font-size:.74rem; color:var(--text-muted); margin-top:2px; }
+        .rv-parcial { font-size:.68rem; font-weight:700; color:var(--accent); white-space:nowrap; }
         .rv-warn { padding:12px 16px; border-radius:var(--radius-sm); background:rgba(245,158,11,.1); border:1px solid rgba(245,158,11,.35); color:var(--accent); font-size:.85rem; }
         .rv-modal { max-width: 860px !important; padding: 28px 32px !important; }
         .rv-sec { display:flex; flex-direction:column; gap:12px; }
@@ -586,7 +588,7 @@ export default function ReporteVentas() {
                       <tr key={l._id}>
                         <td style={{ whiteSpace: "nowrap" }}>{tipoInfo(l.tipo).icon} {tipoInfo(l.tipo).label}</td>
                         {esAdmin && <td>{l.asesor?.nombre ?? "—"}</td>}
-                        <td><strong>{l.referencia || "—"}</strong>{l.descripcion && <div className="rv-sub">{l.descripcion}</div>}</td>
+                        <td><strong>{l.referencia || "—"}</strong>{l.parcial && <span className="rv-parcial" title="Pago parcial: queda saldo por comisionar"> ◐ parcial</span>}{l.descripcion && <div className="rv-sub">{l.descripcion}</div>}</td>
                         <td style={{ whiteSpace: "nowrap" }}>{l.factura || <span style={{ color: "var(--text-muted)" }}>—</span>}</td>
                         <td>{l.cliente || "—"}</td>
                         <td className="rv-r" style={{ whiteSpace: "nowrap" }}>{l.subtotal.toLocaleString("es-MX", { minimumFractionDigits: 2 })} {l.moneda}</td>
@@ -628,18 +630,20 @@ export default function ReporteVentas() {
                     <input className="form-input" placeholder="Buscar por # económico, folio o cliente…" value={buscar} onChange={e => setBuscar(e.target.value)} />
                     <div className="rv-lista">
                       {cargandoOrig ? <div className="rv-hint" style={{ padding: 12 }}>Cargando…</div>
-                        : origenes.length === 0 ? <div className="rv-hint" style={{ padding: 12 }}>No hay ventas tuyas que coincidan.</div>
+                        : origenes.length === 0 ? <div className="rv-hint" style={{ padding: 12 }}>No hay ventas pendientes por capturar que coincidan.</div>
                         : origenes.map(o => (
                           <div key={o.origenId} className={`rv-item ${f.origenId === o.origenId ? "sel" : ""}`} onClick={() => elegirOrigen(o)}>
                             <div className="rv-item-main">
                               <strong>{o.referencia || "—"} · {o.cliente || "Sin cliente"}</strong>
                               <span>{esAdmin ? `${o.asesorNombre || "Sin asesor"} · ` : ""}{fmtFecha(o.fechaVenta)}{o.factura ? ` · Factura ${o.factura}` : ""}</span>
                             </div>
-                            <div className="rv-item-monto">{o.subtotal.toLocaleString("es-MX")} {o.moneda}</div>
+                            <div className="rv-item-monto">{o.subtotal.toLocaleString("es-MX")} {o.moneda}
+              {o.parcialPrevio ? <div className="rv-sub" style={{ color: "var(--accent)" }}>resta · ya comisionado {o.parcialPrevio.toLocaleString("es-MX")}</div> : null}
+            </div>
                           </div>
                         ))}
                     </div>
-                    <div className="rv-hint">Al elegir una venta se llenan los datos de abajo y los puedes corregir.</div>
+                    <div className="rv-hint">Solo aparecen las ventas que aún no están en el reporte. Al elegir una se llenan los datos de abajo y los puedes corregir.</div>
                   </>
                 )}
               </div>
@@ -704,6 +708,12 @@ export default function ReporteVentas() {
               </div>
               <div className="form-group"><label className="form-label">Notas</label>
                 <input className="form-input" value={f.notas} onChange={e => cambiar("notas", e.target.value)} /></div>
+              <div className="form-group" style={{ gridColumn: "1 / -1" }}>
+                <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer", fontSize: "0.85rem" }}>
+                  <input type="checkbox" checked={f.parcial} onChange={e => setForm(p => ({ ...p, parcial: e.target.checked }))} style={{ marginTop: 3 }} />
+                  <span><strong>Es un pago parcial</strong> — la factura sigue con saldo. Captura aquí solo la parte pagada (en <em>Subtotal</em>) y la venta volverá a aparecer para comisionar lo que falte cuando se pague.</span>
+                </label>
+              </div>
             </div>
 
             {errForm && <div style={{ color: "var(--red)" }}>{errForm}</div>}
