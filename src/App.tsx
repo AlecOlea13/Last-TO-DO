@@ -4,7 +4,7 @@ import Login           from "./pages/Login";
 import Dashboard       from "./pages/Dashboard";
 import Profile         from "./pages/Profile";
 import Clientes        from "./pages/Clientes";
-import Asistencia from "./pages/Asistencia";
+import Asistencia      from "./pages/Asistencia";
 import Montacargas     from "./pages/Montacargas";
 import EquiposCliente  from "./pages/EquiposCliente";      // ← NUEVO
 import Rentas          from "./pages/Rentas";

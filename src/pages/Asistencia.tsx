@@ -1,10 +1,11 @@
 // src/pages/Asistencia.tsx
 // Etapa 1: importar checadas de iVMS-4200 (con vista previa) y consultarlas por empleado y fechas.
 // Registro y control interno de asistencia — no es un sistema certificado.
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Segmentado, Combobox } from "../components/GlassUI";
 import { leerCsvIvms } from "../utils/ivms";
+import AsistenciaHorarios from "./AsistenciaHorarios";
 import type { FilaIvms } from "../utils/ivms";
 
 type Persona = { idPersona: string; nombreEnArchivo: string; filas: number; nuevas: number; usuario: { _id: string; nombre: string } | null };
@@ -15,6 +16,26 @@ type Preview = {
 };
 type Lote = { _id: string; archivo: string; createdAt: string; insertadas: number; duplicadas: number; invalidas: number; desde: string; hasta: string; importadoPor?: { nombre: string } };
 type Empleado = { _id: string; nombre: string; rol: string; idChecador?: string; activo: boolean };
+type FilaResumen = {
+  idPersona: string; empleado: string | null; nombreEnArchivo: string; fecha: string;
+  jornada: { tipo: string; entrada: string | null; salida: string | null; horario: string | null };
+  estado: "completo" | "en_curso" | "sin_salida" | "sin_entrada" | "irregular"; motivo: string; porRevisar: boolean;
+  primeraEntrada: string | null; ultimaSalida: string | null; permanenciaMin: number | null;
+  totalChecadas: number; repetidas: number; checadas: { hora: string; tipo: string; repetida: boolean }[];
+};
+type Totales = { dias: number; completo: number; en_curso: number; sin_salida: number; sin_entrada: number; irregular: number; porRevisar: number };
+const ESTADO_UI: Record<string, { label: string; cls: string }> = {
+  completo:    { label: "Completo",       cls: "g-pill--green" },
+  en_curso:    { label: "En curso",       cls: "g-pill--blue" },
+  sin_salida:  { label: "Sin salida",     cls: "g-pill--amber" },
+  sin_entrada: { label: "Sin entrada",    cls: "g-pill--amber" },
+  irregular:   { label: "Irregular",      cls: "g-pill--amber" },
+};
+const hhmm = (h: string | null) => (h ? h.slice(0, 5) : "—");
+const fmtMin = (m: number | null) => (m == null ? "—" : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`);
+const DIAS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const diaSemana = (f: string) => DIAS[new Date(f + "T12:00:00").getDay()];
+
 type Checada = { _id: string; idPersona: string; empleado: string | null; nombreEnArchivo: string; fechaLocal: string; horaLocal: string; estado: string; tipo: "entrada" | "salida" | "otro"; puntoVerificacion: string };
 
 const TAM_LOTE = 500;
@@ -24,7 +45,7 @@ const haceDias = (n: number) => { const d = new Date(); d.setDate(d.getDate() - 
 const msg = (e: any, def: string) => e?.response?.data?.message ?? e?.message ?? def;
 
 export default function Asistencia() {
-  const [tab, setTab] = useState<"importar" | "checadas">("importar");
+  const [tab, setTab] = useState<"importar" | "resumen" | "horarios" | "checadas">("importar");
 
   // ── Importar ──
   const fileRef = useRef<HTMLInputElement>(null);
@@ -46,6 +67,27 @@ export default function Asistencia() {
   const [aviso, setAviso] = useState("");
   const [buscando, setBuscando] = useState(false);
   const [consultado, setConsultado] = useState(false);
+
+  // ── Resumen diario ──
+  const [filasRes, setFilasRes] = useState<FilaResumen[]>([]);
+  const [totRes, setTotRes] = useState<Totales | null>(null);
+  const [soloRevisar, setSoloRevisar] = useState(true);
+  const [avisoRes, setAvisoRes] = useState("");
+  const [cargandoRes, setCargandoRes] = useState(false);
+  const [abierta, setAbierta] = useState<string | null>(null);
+  const [resConsultado, setResConsultado] = useState(false);
+
+  async function cargarResumen() {
+    setCargandoRes(true); setAvisoRes(""); setResConsultado(true); setAbierta(null);
+    try {
+      const params: any = { desde, hasta };
+      if (empSel === "__sin") params.sinAsignar = "1"; else if (empSel) params.usuarioId = empSel;
+      const { data } = await api.get("/asistencia/resumen", { params });
+      setFilasRes(data.filas ?? []); setTotRes(data.totales?.dias != null ? data.totales : null);
+      setAvisoRes(data.aviso ?? "");
+    } catch (e) { setFilasRes([]); setTotRes(null); setAvisoRes(msg(e, "No se pudo generar el resumen.")); }
+    finally { setCargandoRes(false); }
+  }
 
   async function cargarLotes() { try { setLotes((await api.get("/asistencia/lotes")).data); } catch {} }
   useEffect(() => {
@@ -122,7 +164,7 @@ export default function Asistencia() {
           <h1 className="page-title">Asistencia</h1>
           <p className="page-subtitle">Registro interno de checadas · los registros originales no se modifican</p>
         </div>
-        <Segmentado value={tab} onChange={v => setTab(v as any)} opciones={[{ v: "importar", label: "Importar" }, { v: "checadas", label: "Checadas" }]} />
+        <Segmentado value={tab} onChange={v => setTab(v as any)} opciones={[{ v: "importar", label: "Importar" }, { v: "resumen", label: "Resumen" }, { v: "horarios", label: "Horarios" }, { v: "checadas", label: "Checadas" }]} />
       </div>
 
       <div className="page-content">
@@ -224,6 +266,96 @@ export default function Asistencia() {
             </div>
           </>
         )}
+
+        {tab === "resumen" && (
+          <>
+            <div className="table-card" style={{ padding: 20 }}>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+                <div style={{ flex: "2 1 260px", minWidth: 220 }}>
+                  <label className="form-label">Empleado</label>
+                  <Combobox value={empSel} onChange={v => setEmpSel(v)} clearable placeholder="Todos los empleados"
+                    options={[
+                      { value: "__sin", label: "⚠ Sin empleado asignado", sub: "IDs del checador que aún no están en Usuarios" },
+                      ...empleados.map(e => ({ value: e._id, label: e.nombre, sub: e.idChecador ? `ID ${e.idChecador}` : "sin ID de checador" })),
+                    ]} />
+                </div>
+                <div><label className="form-label">Desde</label><input type="date" className="form-input" value={desde} onChange={e => setDesde(e.target.value)} /></div>
+                <div><label className="form-label">Hasta</label><input type="date" className="form-input" value={hasta} onChange={e => setHasta(e.target.value)} /></div>
+                <button className="btn btn-primary" onClick={cargarResumen} disabled={cargandoRes || !desde || !hasta}>{cargandoRes ? "Generando…" : "Generar resumen"}</button>
+              </div>
+              <p style={{ margin: "12px 0 0", fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                “Por revisar” <strong>no es una falta</strong>: solo indica que falta una checada (puede ser un olvido). El sistema no inventa checadas ni descuenta nada. Los días sin ninguna checada no se listan.
+              </p>
+            </div>
+
+            {avisoRes && <p className="alert" style={{ marginTop: 12 }}>{avisoRes}</p>}
+
+            {totRes && (
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
+                {stat(totRes.dias, "Días con checadas")}
+                {stat(totRes.completo, "Completos", "var(--green)")}
+                {stat(totRes.porRevisar, "Por revisar", totRes.porRevisar ? "var(--accent)" : undefined)}
+                {stat(totRes.en_curso, "En curso (hoy)")}
+              </div>
+            )}
+
+            {resConsultado && !avisoRes && (
+              <div className="table-card" style={{ marginTop: 16 }}>
+                <div className="table-card-header">
+                  <p className="table-card-title">{filasRes.length} día{filasRes.length !== 1 ? "s" : ""}</p>
+                  <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: "0.82rem" }}>
+                    <input type="checkbox" checked={soloRevisar} onChange={e => setSoloRevisar(e.target.checked)} /> Solo por revisar
+                  </label>
+                </div>
+                {(() => {
+                  const vis = soloRevisar ? filasRes.filter(f => f.porRevisar) : filasRes;
+                  if (vis.length === 0) return <div className="empty-state"><span className="empty-icon">✅</span><p>{soloRevisar ? "Nada por revisar en este rango." : "Sin checadas en este rango."}</p></div>;
+                  return (
+                    <table>
+                      <thead><tr><th>Empleado</th><th>Fecha</th><th>Horario</th><th>Entrada</th><th>Salida</th><th>Permanencia</th><th>Estado</th><th>Detalle</th></tr></thead>
+                      <tbody>
+                        {vis.map(f => {
+                          const k = `${f.idPersona}|${f.fecha}`; const ui = ESTADO_UI[f.estado];
+                          return (
+                            <Fragment key={k}>
+                              <tr style={{ cursor: "pointer" }} onClick={() => setAbierta(abierta === k ? null : k)}>
+                                <td>{f.empleado ?? <span style={{ color: "var(--text-muted)" }}>{f.nombreEnArchivo || f.idPersona} (sin asignar)</span>}</td>
+                                <td style={{ whiteSpace: "nowrap" }}>{diaSemana(f.fecha)} {fmtFecha(f.fecha)}</td>
+                                <td style={{ fontSize: "0.8rem", whiteSpace: "nowrap" }}>
+                                  {f.jornada?.tipo === "laborable" ? `${f.jornada.entrada}–${f.jornada.salida}`
+                                    : f.jornada?.tipo === "descanso" ? <span className="g-pill g-pill--violet">Descanso</span>
+                                    : f.jornada?.tipo === "no_laborable" ? <span style={{ color: "var(--text-muted)" }}>No laborable</span>
+                                    : <span style={{ color: "var(--text-muted)" }}>Sin horario</span>}
+                                </td>
+                                <td style={{ fontFamily: "monospace" }}>{hhmm(f.primeraEntrada)}</td>
+                                <td style={{ fontFamily: "monospace" }}>{hhmm(f.ultimaSalida)}</td>
+                                <td>{fmtMin(f.permanenciaMin)}</td>
+                                <td><span className={`g-pill ${ui.cls}`}>{ui.label}</span></td>
+                                <td style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>{f.motivo || "—"}</td>
+                              </tr>
+                              {abierta === k && (
+                                <tr><td colSpan={8} style={{ background: "var(--surface2)", fontSize: "0.82rem" }}>
+                                  <strong>Checadas originales ({f.totalChecadas}{f.repetidas ? `, ${f.repetidas} repetida${f.repetidas > 1 ? "s" : ""}` : ""}):</strong>{" "}
+                                  {f.checadas.map((c, i) => (
+                                    <span key={i} style={{ marginRight: 12, whiteSpace: "nowrap", opacity: c.repetida ? 0.5 : 1 }}>
+                                      {c.hora} {c.tipo}{c.repetida ? " (repetida)" : ""}
+                                    </span>
+                                  ))}
+                                </td></tr>
+                              )}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  );
+                })()}
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "horarios" && <AsistenciaHorarios />}
 
         {tab === "checadas" && (
           <>
