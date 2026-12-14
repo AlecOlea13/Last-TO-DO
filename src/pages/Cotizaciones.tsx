@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Ico, MenuAcciones, Buscador, Combobox } from "../components/GlassUI";
 import "../glass.css";
 import CotizacionesAnalisis from "../components/CotizacionesAnalisis";
@@ -97,6 +97,13 @@ const emptyCursoDC3: CursoDC3 = {
 };
 
 const emptyClienteOcasional: ClienteOcasional = { nombre: "", direccion: "", telefono: "", contacto: "" };
+// ── Borrador automático: si cierran por accidente la cotización, se recupera al volver a abrirla ──
+const DRAFT_NUEVA = "pipsa_borrador_cotizacion_nueva";
+const draftEditKey = (id: string) => `pipsa_borrador_cotizacion_${id}`;
+function leerBorradorCot(key: string): { form: any; moneda: "MXN" | "USD" } | null {
+  try { const r = localStorage.getItem(key); return r ? JSON.parse(r) : null; } catch { return null; }
+}
+
 const emptyForm: any = {
   folio: "", tipo: "servicio", cliente: "", esOcasional: false,
   clienteOcasional: { ...emptyClienteOcasional },
@@ -273,6 +280,8 @@ export default function Cotizaciones() {
   const [verTodosMontas, setVerTodosMontas]           = useState(false);
   const [guardarEquipoCliente, setGuardarEquipoCliente] = useState(false);
   const [moneda, setMoneda]                           = useState<"MXN" | "USD">("MXN");
+  const [borradorCot, setBorradorCot]                 = useState(false);   // true = el formulario abierto viene de un borrador recuperado
+  const baselineCot                                   = useRef("");        // estado "limpio" del formulario: solo se guarda borrador si cambió
 
   const [modalReporte, setModalReporte] = useState(false);
   const [modalAnalisis, setModalAnalisis] = useState(false);
@@ -368,11 +377,15 @@ export default function Cotizaciones() {
   }
 
   function openNew() {
+    const base = { ...emptyForm, folio: "", asesor: !esAdmin ? (miAsesor?._id ?? "") : "", clienteOcasional: { ...emptyClienteOcasional }, items: [{ ...emptyItem, subconceptos: [] }], cursoDC3: { ...emptyCursoDC3 } };
+    baselineCot.current = JSON.stringify({ form: base, moneda: "MXN" });
+    const b = leerBorradorCot(DRAFT_NUEVA);
     setEditing(null);
     setVerTodosMontas(false);
     setGuardarEquipoCliente(false);
-    setMoneda("MXN");
-    setForm({ ...emptyForm, folio: "", asesor: !esAdmin ? (miAsesor?._id ?? "") : "", clienteOcasional: { ...emptyClienteOcasional }, items: [{ ...emptyItem, subconceptos: [] }], cursoDC3: { ...emptyCursoDC3 } });
+    setMoneda(b?.moneda ?? "MXN");
+    setForm(b?.form ?? base);
+    setBorradorCot(!!b);
     setModal(true);
   }
 
@@ -380,9 +393,8 @@ export default function Cotizaciones() {
     setEditing(c);
     setVerTodosMontas(false);
     setGuardarEquipoCliente(false);
-    setMoneda(c.moneda ?? "MXN");
     const esOcasional = !c.cliente && !!c.clienteOcasional?.nombre;
-    setForm({
+    const base = {
       folio: c.folio, tipo: c.tipo, tipoPeriodo: c.tipoPeriodo ?? "mensual", condiciones: c.condiciones ?? "",
       cliente: c.cliente?._id ?? "", esOcasional,
       clienteOcasional: c.clienteOcasional ?? { ...emptyClienteOcasional },
@@ -392,7 +404,12 @@ export default function Cotizaciones() {
       subtotal: c.subtotal, iva: c.iva, total: c.total, estatus: c.estatus, notas: c.notas ?? "",
       equipoMarca: c.equipoMarca ?? "", equipoModelo: c.equipoModelo ?? "", equipoSerie: c.equipoSerie ?? "",
       cursoDC3: c.cursoDC3 ?? { ...emptyCursoDC3 },
-    });
+    };
+    baselineCot.current = JSON.stringify({ form: base, moneda: c.moneda ?? "MXN" });
+    const b = leerBorradorCot(draftEditKey(c._id));
+    setMoneda(b?.moneda ?? c.moneda ?? "MXN");
+    setForm(b?.form ?? base);
+    setBorradorCot(!!b);
     setModal(true);
   }
 
@@ -401,7 +418,8 @@ export default function Cotizaciones() {
     setVerTodosMontas(false);
     setGuardarEquipoCliente(false);
     setMoneda(c.moneda ?? "MXN");
-    setForm({
+    setBorradorCot(false);
+    const base = {
       folio: "", tipo: c.tipo, tipoPeriodo: c.tipoPeriodo ?? "mensual", condiciones: c.condiciones ?? "",
       cliente: c.cliente?._id ?? "", esOcasional: !c.cliente && !!c.clienteOcasional?.nombre,
       clienteOcasional: c.clienteOcasional ?? { ...emptyClienteOcasional },
@@ -411,8 +429,28 @@ export default function Cotizaciones() {
       subtotal: c.subtotal, iva: c.iva, total: c.total, estatus: "activa", notas: c.notas ?? "",
       equipoMarca: c.equipoMarca ?? "", equipoModelo: c.equipoModelo ?? "", equipoSerie: c.equipoSerie ?? "",
       cursoDC3: c.cursoDC3 ?? { ...emptyCursoDC3 },
-    });
+    };
+    baselineCot.current = JSON.stringify({ form: base, moneda: c.moneda ?? "MXN" });
+    setForm(base);
     setModal(true);
+  }
+
+  // Autoguardado: cada vez que cambia algo (y es distinto del estado inicial) se guarda un borrador en el celular/PC
+  useEffect(() => {
+    if (!modal) return;
+    const key = editing ? draftEditKey(editing._id) : DRAFT_NUEVA;
+    const t = setTimeout(() => {
+      try {
+        const actual = JSON.stringify({ form, moneda });
+        if (actual !== baselineCot.current) localStorage.setItem(key, JSON.stringify({ form, moneda, t: Date.now() }));
+      } catch { /* sin espacio: se ignora */ }
+    }, 700);
+    return () => clearTimeout(t);
+  }, [modal, form, moneda, editing]);
+
+  function descartarBorradorCot() {
+    try { localStorage.removeItem(editing ? draftEditKey(editing._id) : DRAFT_NUEVA); } catch {}
+    if (editing) openEdit(editing); else openNew();
   }
 
   async function guardarFechaPago() {
@@ -612,6 +650,7 @@ export default function Cotizaciones() {
         setGuardarEquipoCliente(false);
       }
 
+      try { localStorage.removeItem(editing ? draftEditKey(editing._id) : DRAFT_NUEVA); } catch {}
       setModal(false); setEditing(null); load();
     } catch {}
     finally { setSaving(false); }
@@ -740,6 +779,14 @@ export default function Cotizaciones() {
     <div className="modal" style={{ maxWidth: 760 }}>
       <button className="modal-close" onClick={() => { setModal(false); setEditing(null); }}>✕</button>
       <h2 className="modal-title">{editing ? `Editar — ${editing.folio}` : "Nueva cotización"}</h2>
+      {borradorCot && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: "0.8rem", color: "var(--green)", padding: "8px 12px", background: "rgba(34,197,94,0.1)", borderRadius: 8, marginBottom: 10 }}>
+          <span>♻️ Recuperamos lo que llevabas capturado{editing ? " (cambios sin guardar)" : ""}.</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={descartarBorradorCot}>
+            {editing ? "Descartar mis cambios" : "Empezar de cero"}
+          </button>
+        </div>
+      )}
 
       <div className="form-grid">
         {editing && (
