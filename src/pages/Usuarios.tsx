@@ -9,6 +9,7 @@ type Usuario = {
   activo: boolean;
   permisos: string[];
   clienteRef?: { _id: string; nombre: string } | null;
+  idChecador?: string;
   createdAt: string;
 };
 
@@ -26,7 +27,7 @@ const ROL_BADGE: Record<string, string> = {
 
 const emptyForm = {
   username: "", nombre: "", password: "", rol: "oficina",
-  activo: true, permisos: [] as string[], clienteRef: "",
+  activo: true, permisos: [] as string[], clienteRef: "", idChecador: "",
 };
 
 export default function Usuarios() {
@@ -67,6 +68,7 @@ export default function Usuarios() {
       activo:     u.activo,
       permisos:   u.permisos ?? [],
       clienteRef: u.clienteRef?._id ?? "",
+      idChecador: u.idChecador ?? "",
     });
     setError("");
     setModal(true);
@@ -161,6 +163,7 @@ export default function Usuarios() {
                   <th>Nombre</th>
                   <th>Rol</th>
                   <th>Cliente vinculado</th>
+                  <th>ID checador</th>
                   <th>Permisos extra</th>
                   <th>Estatus</th>
                   <th>Creado</th>
@@ -179,6 +182,9 @@ export default function Usuarios() {
                     </td>
                     <td style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
                       {u.clienteRef?.nombre ?? "—"}
+                    </td>
+                    <td style={{ fontFamily: "monospace", fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                      {u.idChecador || "—"}
                     </td>
                     <td>
                       {(u.permisos ?? []).length > 0 ? (
@@ -274,6 +280,18 @@ export default function Usuarios() {
                   </select>
                   <p style={{ margin: "4px 0 0", fontSize: "0.72rem", color: "var(--text-muted)" }}>
                     Este usuario solo verá los datos y montacargas del cliente seleccionado.
+                  </p>
+                </div>
+              )}
+
+              {!mostrarCliente && (
+                <div className="form-group" style={{ gridColumn: "1 / -1" }}>
+                  <label className="form-label">ID del checador (opcional)</label>
+                  <input className="form-input" value={form.idChecador}
+                    onChange={e => setForm((p: any) => ({ ...p, idChecador: e.target.value }))}
+                    placeholder="Ej. 00000015 (tal como aparece en el checador, con ceros)" />
+                  <p style={{ margin: "4px 0 0", fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                    Sirve para relacionar las checadas importadas con este empleado.
                   </p>
                 </div>
               )}
