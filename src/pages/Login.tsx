@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api } from "../api";
+import { api, setAuth, esErrorDeRed, sesionVigente } from "../api";
 import { HALLOWEEN_ENABLED, SpiderWeb, BatSvg, FogLayer } from "./Halloween";
 
 const VIDEO_URL = "https://res.cloudinary.com/dijxgoytw/video/upload/v1787007690/Video_Project_vfj2p2.mp4";
@@ -14,6 +14,11 @@ export default function Login() {
   const [success, setSuccess]   = useState(false);
   const navigate                = useNavigate();
 
+  // Si ya hay una sesión vigente (la app instalada se reabre en "/"), entra directo sin pedir login.
+  useEffect(() => {
+    if (sesionVigente()) navigate("/dashboard", { replace: true });
+  }, []);
+
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     if (!username || !password) return;
@@ -25,6 +30,7 @@ export default function Login() {
       const { data } = await api.post("/auth/login", { username, password });
       setSuccess(true);
       localStorage.setItem("token",  data.token);
+      setAuth(data.token);
       localStorage.setItem("rol",    data.user.rol);
       localStorage.setItem("userId", data.user.id);
       localStorage.setItem("nombre", data.user.nombre);
@@ -34,7 +40,11 @@ export default function Login() {
     } catch (e: any) {
       setScanning(false);
       setSuccess(false);
-      setError(e?.response?.data?.message ?? "Credenciales incorrectas");
+      setError(
+        esErrorDeRed(e)
+          ? "Sin conexión o señal muy débil. Revisa tu internet e inténtalo de nuevo."
+          : (e?.response?.data?.message ?? "No se pudo iniciar sesión, inténtalo de nuevo.")
+      );
     } finally {
       setLoading(false);
     }

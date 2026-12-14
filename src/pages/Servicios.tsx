@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from "react";
-import { api } from "../api";
+import { api, esErrorDeRed } from "../api";
+import { comprimirImagen } from "../utils/comprimirImagen";
 import { generarOrdenTrabajo, imprimirOrdenTrabajo, type OrdenTrabajoReporte } from "../utils/generarReporte";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import {
@@ -84,6 +85,28 @@ const TREINTA_MIN = 30 * 60 * 1000;
 
 function nanoid() {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+// Sube a Cloudinary con tiempo límite. Devuelve la URL o null si falló (sin señal, error, etc.).
+async function subirACloudinary(file: File): Promise<string | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 45000);
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("upload_preset", UPLOAD_PRESET);
+    const res = await fetch(CLOUDINARY_URL, { method: "POST", body: fd, signal: ctrl.signal });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data.secure_url === "string" ? data.secure_url : null;
+  } catch { return null; }
+  finally { clearTimeout(t); }
+}
+
+// ── Borrador del cierre de servicio: sobrevive a que el celular reinicie la pestaña ──
+const draftKey = (servicioId: string) => `pipsa_borrador_cierre_${servicioId}`;
+function leerBorrador(servicioId: string): any | null {
+  try { const r = localStorage.getItem(draftKey(servicioId)); return r ? JSON.parse(r) : null; } catch { return null; }
 }
 
 // ── Componente de búsqueda de cliente ─────────────────────────────────────────
@@ -707,20 +730,18 @@ export default function Servicios() {
   async function subirFotoEquipo(file: File, accionId?: string) {
     setUploadingFoto("equipo");
     try {
-      if (online) {
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("upload_preset", UPLOAD_PRESET);
-        const res  = await fetch(CLOUDINARY_URL, { method: "POST", body: fd });
-        const data = await res.json();
+      // 1) Se comprime en el celular (de varios MB a ~300 KB)
+      const liviana = await comprimirImagen(file);
+      // 2) Con señal se intenta subir; si falla (o no hay señal) se guarda en el celular y se sube después
+      const url = online ? await subirACloudinary(liviana) : null;
+      if (url) {
         setCerrarForm((p: any) => ({
           ...p,
-          fotoEquipoFinal: [...(p.fotoEquipoFinal ?? []), data.secure_url].slice(0, MAX_FOTOS_EQUIPO),
+          fotoEquipoFinal: [...(p.fotoEquipoFinal ?? []), url].slice(0, MAX_FOTOS_EQUIPO),
         }));
       } else {
-        if (!accionId) return;
-        const base64 = await fileToBase64(file);
-        await guardarFotoOffline({ id: nanoid(), accionId, tipo: "equipo", base64, fileName: file.name });
+        const base64 = await fileToBase64(liviana);
+        await guardarFotoOffline({ id: nanoid(), accionId: accionId ?? cerrarAccionId, tipo: "equipo", base64, fileName: liviana.name });
         setCerrarForm((p: any) => ({
           ...p,
           fotoEquipoFinal: [...(p.fotoEquipoFinal ?? []), base64].slice(0, MAX_FOTOS_EQUIPO),
@@ -764,15 +785,23 @@ export default function Servicios() {
     try {
       const ubicacion = await obtenerUbicacion();
       const payload   = ubicacion ? { ubicacion } : {};
-      if (online) {
-        const { data } = await api.post(`/servicios/${s._id}/iniciar`, payload);
-        setServicios(prev => prev.map(sv => sv._id === s._id ? { ...sv, ...data } : sv));
-        await cachearServicios(servicios.map(sv => sv._id === s._id ? { ...sv, ...data } : sv));
-      } else {
+      const encolar = async () => {
         await guardarAccion({ id: nanoid(), tipo: "iniciar", servicioId: s._id, payload, timestamp: Date.now() });
         const ahora = new Date().toISOString();
         setServicios(prev => prev.map(sv => sv._id === s._id ? { ...sv, estatus: "en_proceso", horaInicio: ahora } : sv));
         await actualizarPendientes();
+      };
+      if (online) {
+        try {
+          const { data } = await api.post(`/servicios/${s._id}/iniciar`, payload);
+          setServicios(prev => prev.map(sv => sv._id === s._id ? { ...sv, ...data } : sv));
+          await cachearServicios(servicios.map(sv => sv._id === s._id ? { ...sv, ...data } : sv));
+        } catch (e: any) {
+          if (!esErrorDeRed(e)) throw e; // error real del servidor → se avisa abajo
+          await encolar();               // sin señal real aunque el teléfono diga "en línea" → se guarda y se envía después
+        }
+      } else {
+        await encolar();
       }
     } catch (e: any) {
       if (e?.response?.data?.message) alert(e.response.data.message);
@@ -785,10 +814,7 @@ export default function Servicios() {
     setPausandoId(pausarModal._id);
     const payload = { razon: razonPausa.trim() };
     try {
-      if (online) {
-        const { data } = await api.post(`/servicios/${pausarModal._id}/pausar`, payload);
-        setServicios(prev => prev.map(sv => sv._id === pausarModal._id ? { ...sv, ...data } : sv));
-      } else {
+      const encolar = async () => {
         await guardarAccion({ id: nanoid(), tipo: "pausar", servicioId: pausarModal._id, payload, timestamp: Date.now() });
         const ahora = new Date().toISOString();
         setServicios(prev => prev.map(sv => sv._id === pausarModal._id
@@ -796,6 +822,17 @@ export default function Servicios() {
           : sv
         ));
         await actualizarPendientes();
+      };
+      if (online) {
+        try {
+          const { data } = await api.post(`/servicios/${pausarModal._id}/pausar`, payload);
+          setServicios(prev => prev.map(sv => sv._id === pausarModal._id ? { ...sv, ...data } : sv));
+        } catch (e: any) {
+          if (!esErrorDeRed(e)) throw e;
+          await encolar();
+        }
+      } else {
+        await encolar();
       }
       setPausarModal(null);
       setRazonPausa("");
@@ -808,16 +845,24 @@ export default function Servicios() {
   async function reanudar(s: Servicio) {
     setReanudandoId(s._id);
     try {
-      if (online) {
-        const { data } = await api.post(`/servicios/${s._id}/reanudar`);
-        setServicios(prev => prev.map(sv => sv._id === s._id ? { ...sv, ...data } : sv));
-      } else {
+      const encolar = async () => {
         await guardarAccion({ id: nanoid(), tipo: "reanudar", servicioId: s._id, payload: {}, timestamp: Date.now() });
         setServicios(prev => prev.map(sv => sv._id === s._id
           ? { ...sv, estatus: "en_proceso", pausas: sv.pausas?.map(p => !p.horaFin ? { ...p, horaFin: new Date().toISOString() } : p) }
           : sv
         ));
         await actualizarPendientes();
+      };
+      if (online) {
+        try {
+          const { data } = await api.post(`/servicios/${s._id}/reanudar`);
+          setServicios(prev => prev.map(sv => sv._id === s._id ? { ...sv, ...data } : sv));
+        } catch (e: any) {
+          if (!esErrorDeRed(e)) throw e;
+          await encolar();
+        }
+      } else {
+        await encolar();
       }
     } catch (e: any) {
       if (e?.response?.data?.message) alert(e.response.data.message);
@@ -838,7 +883,32 @@ export default function Servicios() {
     }
   }
 
-  const [cerrarAccionId] = useState(() => nanoid());
+  // ID de la acción de cierre = uno por servicio. Antes era uno por sesión: si cerraban dos servicios sin recargar,
+  // el segundo sobrescribía al primero en la cola y sus fotos se mezclaban.
+  const cerrarAccionId = cerrarModal ? `cerrar_${cerrarModal._id}` : "cerrar_sin_servicio";
+  const [borradorRecuperado, setBorradorRecuperado] = useState(false);
+
+  // Abre el modal de cierre y recupera lo que ya llevaba capturado (si el celular reinició la pestaña)
+  function abrirCerrar(s: Servicio) {
+    const b = leerBorrador(s._id);
+    setCerrarModal(s);
+    setCerrarForm({ ...emptyCerrarForm, horometro: s.horometro ?? 0, ...(b?.cerrarForm ?? {}) });
+    setLevForm(b?.levForm ?? EQ_LEV_VACIO);
+    setPendientesTexto(b?.pendientesTexto?.length ? b.pendientesTexto : [""]);
+    setBorradorRecuperado(!!b);
+  }
+
+  // Autoguardado del borrador cada vez que cambia algo (fotos locales en base64 no se guardan aquí: ya están en la cola offline)
+  useEffect(() => {
+    if (!cerrarModal) return;
+    const t = setTimeout(() => {
+      try {
+        const copia = { ...cerrarForm, fotoEquipoFinal: (cerrarForm.fotoEquipoFinal ?? []).filter((f: string) => !f.startsWith("data:")) };
+        localStorage.setItem(draftKey(cerrarModal._id), JSON.stringify({ cerrarForm: copia, levForm, pendientesTexto, t: Date.now() }));
+      } catch { /* sin espacio: se ignora */ }
+    }, 800);
+    return () => clearTimeout(t);
+  }, [cerrarModal, cerrarForm, levForm, pendientesTexto]);
 
   async function guardarPendientes(servicioId: string, montacargasId?: string, clienteId?: string, tecnicoId?: string) {
     const descripciones = pendientesTexto.map(p => p.trim()).filter(Boolean);
@@ -870,28 +940,48 @@ export default function Servicios() {
       // próximo servicio se programa solo (cada mes), sin input manual.
       delete payload.estatusMonta;
       delete payload.proximoServicio;
-      if (online) {
-        await api.post(`/servicios/${cerrarModal._id}/cerrar`, payload);
-        await guardarPendientes(
-          cerrarModal._id,
-          cerrarModal.montacargas?.esDeCliente ? undefined : cerrarModal.montacargas?._id,
-          cerrarModal.cliente?._id,
-          cerrarModal.tecnicoAsignado?._id ?? userId
-        );
-        load();
-      } else {
+      // Si quedan fotos guardadas en el celular (base64) NO se manda el cierre directo: va por la cola, que las sube primero.
+      const hayFotosLocales = (payload.fotoEquipoFinal ?? []).some((f: string) => f.startsWith("data:"));
+      let enviado = false;
+      if (online && !hayFotosLocales) {
+        try {
+          await api.post(`/servicios/${cerrarModal._id}/cerrar`, payload);
+          await guardarPendientes(
+            cerrarModal._id,
+            cerrarModal.montacargas?.esDeCliente ? undefined : cerrarModal.montacargas?._id,
+            cerrarModal.cliente?._id,
+            cerrarModal.tecnicoAsignado?._id ?? userId
+          );
+          load();
+          enviado = true;
+        } catch (e: any) {
+          if (!esErrorDeRed(e)) throw e; // error real del servidor → se avisa abajo
+          // sin señal real → cae a guardar en el celular
+        }
+      }
+      if (!enviado) {
         await guardarAccion({
           id: cerrarAccionId, tipo: "cerrar", servicioId: cerrarModal._id,
           payload: {
             ...payload,
             fotoEquipoFinal: (payload.fotoEquipoFinal ?? []).filter((f: string) => !f.startsWith("data:")),
             fotoRefacciones: payload.fotoRefacciones?.startsWith("data:") ? "" : payload.fotoRefacciones,
+            // Los pendientes capturados sin internet viajan con el cierre y se guardan al sincronizar
+            ...(pendientesTexto.some(p => p.trim())
+              ? { _pendientes: {
+                  montacargasId: cerrarModal.montacargas?.esDeCliente ? undefined : cerrarModal.montacargas?._id,
+                  clienteId:     cerrarModal.cliente?._id,
+                  tecnicoId:     cerrarModal.tecnicoAsignado?._id ?? userId,
+                  descripciones: pendientesTexto.map(p => p.trim()).filter(Boolean),
+                } }
+              : {}),
           },
           timestamp: Date.now(),
         });
         setServicios(prev => prev.map(sv => sv._id === cerrarModal._id ? { ...sv, estatus: "cerrado" } : sv));
         await actualizarPendientes();
       }
+      try { localStorage.removeItem(draftKey(cerrarModal._id)); } catch {}
       setCerrarModal(null);
       setPendientesTexto([""]);
     } catch (e: any) {
@@ -1244,6 +1334,11 @@ export default function Servicios() {
   }
 
   // ── Vista técnico ──
+  const avisoBorrador = borradorRecuperado ? (
+    <div style={{ fontSize: "0.78rem", color: "var(--green)", padding: "8px 12px", background: "rgba(34,197,94,0.1)", borderRadius: 8, marginBottom: 10 }}>
+      ♻️ Recuperamos lo que llevabas capturado de este servicio.
+    </div>
+  ) : null;
   // Captura del equipo del cliente al cerrar un servicio con "Equipo a asignar" (levantamiento)
   const bloqueLevantamiento = cerrarModal?.montacargas?.porAsignar ? (
     <div style={{ padding: 12, border: "1px solid var(--accent)", borderRadius: "var(--radius-sm)", background: "rgba(255,180,0,0.06)", marginBottom: 12 }}>
@@ -1309,7 +1404,7 @@ export default function Servicios() {
             onIniciarConfirm={s => setConfirmarIniciarModal(s)}
             onPausar={s => { setPausarModal(s); setRazonPausa(""); }}
             onReanudar={reanudar}
-            onCerrar={s => { setCerrarModal(s); setCerrarForm({ ...emptyCerrarForm, horometro: s.horometro ?? 0 }); setLevForm(EQ_LEV_VACIO); setPendientesTexto([""]); }}
+            onCerrar={abrirCerrar}
           />
         )}
 
@@ -1392,6 +1487,7 @@ export default function Servicios() {
                 </div>
               )}
               <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: 12 }}>📍 Se registrará tu ubicación al confirmar el cierre</div>
+              {avisoBorrador}
               {bloqueLevantamiento}
               <div className="form-grid">
                 <div className="form-group" style={{ gridColumn: "1 / -1" }}>
@@ -1536,7 +1632,7 @@ export default function Servicios() {
                           )}
                           {!soloVer && s.estatus !== "cerrado" && puedeOperar && (
                             <button className="btn btn-amber btn-sm" style={{ whiteSpace: "nowrap" }}
-                              onClick={() => { setCerrarModal(s); setCerrarForm({ ...emptyCerrarForm, horometro: s.horometro ?? 0 }); setLevForm(EQ_LEV_VACIO); setPendientesTexto([""]); }}>
+                              onClick={() => abrirCerrar(s)}>
                               <Ico name="check" size={13} /> Cerrar
                             </button>
                           )}
@@ -1848,7 +1944,8 @@ export default function Servicios() {
                 ⚠️ La orden <strong>{cerrarModal.ordenRefaccion.folio}</strong> aún no está surtida completamente.
               </div>
             )}
-            {bloqueLevantamiento}
+            {avisoBorrador}
+              {bloqueLevantamiento}
             <div className="form-grid">
               <div className="form-group" style={{ gridColumn: "1 / -1" }}>
                 <label className="form-label">Horómetro al cierre</label>
