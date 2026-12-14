@@ -184,7 +184,7 @@ export default function Usuarios() {
                       {u.clienteRef?.nombre ?? "—"}
                     </td>
                     <td style={{ fontFamily: "monospace", fontSize: "0.82rem", color: "var(--text-muted)" }}>
-                      {u.idChecador || "—"}
+                      {u.rol === "cliente" ? "" : (u.idChecador || "—")}
                     </td>
                     <td>
                       {(u.permisos ?? []).length > 0 ? (
