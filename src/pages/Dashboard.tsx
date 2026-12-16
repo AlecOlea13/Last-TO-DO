@@ -7,6 +7,7 @@ import { api, setAuth } from "../api";
 import MontaScrollbar from "./MontaScrollbar";
 import { HALLOWEEN_ENABLED, SpiderWeb, Spider, MoonSvg, Ghost, HalloweenGlobalLayer } from "./Halloween";
 import "../dashboard.css";
+// import "../utils/checadaQueue";   // reenvía checadas guardadas sin señal
 
 const ROL_LABEL: Record<string, string> = {
   developer:          "Developer",
@@ -158,6 +159,9 @@ export default function Dashboard() {
     { to:"/dashboard/flota",         icon:"🚗", label:"Flota",                roles:["developer","gerencia","oficina"], permiso:"flota" },
     { to:"/dashboard/reporte-ventas", icon:"📈", label:"Reporte de ventas", roles:["developer","gerencia","oficina"] },
     { to:"/dashboard/asistencia",    icon:"🕒", label:"Asistencia",           roles:["developer","gerencia"] },
+    { to:"/dashboard/mi-asistencia", icon:"🕒", label:"Mi asistencia",        roles:["oficina","tecnico","almacen","supervisor_almacen"] },
+    { to:"/dashboard/encuestas",     icon:"⭐", label:"Encuestas",            roles:["developer","gerencia","oficina"] },
+    { to:"/dashboard/encuestas",     icon:"⭐", label:"Encuestas",            roles:["cliente"], permiso:"auditoria" },
   ];
 
   const permisos = JSON.parse(localStorage.getItem("permisos") ?? "[]") as string[];

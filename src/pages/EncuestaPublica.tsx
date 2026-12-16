@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 
 type DatosEncuesta = {
+  tipo?: "servicio" | "general";
+  periodo?: string;
   folioServicio: string;
   fechaServicio: string;
   problema?: string;
@@ -139,34 +141,36 @@ export default function EncuestaPublica() {
     respuestas.p5_general > 0 &&
     respuestas.recomendaria !== null;
 
+  const general = datos?.tipo === "general";
+
   const preguntas = [
     {
       id: "p1",
-      label: "¿Cómo calificarías la atención de nuestro técnico?",
+      label: general ? "¿Cómo calificarías la atención y el trato de nuestro personal?" : "¿Cómo calificarías la atención de nuestro técnico?",
       render: () => <Estrellas value={respuestas.p1_atencion} onChange={v => set("p1_atencion", v)} />,
       ok: respuestas.p1_atencion > 0,
     },
     {
       id: "p2",
-      label: "¿El servicio se realizó en el tiempo acordado?",
+      label: general ? "¿Nuestros servicios se realizan en el tiempo acordado?" : "¿El servicio se realizó en el tiempo acordado?",
       render: () => <OpcionesTriple value={respuestas.p2_tiempoAcordado} onChange={v => set("p2_tiempoAcordado", v)} />,
       ok: respuestas.p2_tiempoAcordado !== "",
     },
     {
       id: "p3",
-      label: "¿Quedaste satisfecho con la solución al problema de tu equipo?",
+      label: general ? "¿Qué tan satisfecho estás con la calidad de nuestros servicios y equipos?" : "¿Quedaste satisfecho con la solución al problema de tu equipo?",
       render: () => <Estrellas value={respuestas.p3_satisfaccion} onChange={v => set("p3_satisfaccion", v)} />,
       ok: respuestas.p3_satisfaccion > 0,
     },
     {
       id: "p4",
-      label: "¿El técnico te explicó claramente el trabajo realizado?",
+      label: general ? "¿Te explicamos con claridad el trabajo que realizamos?" : "¿El técnico te explicó claramente el trabajo realizado?",
       render: () => <OpcionesTriple value={respuestas.p4_comunicacion} onChange={v => set("p4_comunicacion", v)} />,
       ok: respuestas.p4_comunicacion !== "",
     },
     {
       id: "p5",
-      label: "¿Cómo calificarías el servicio en general?",
+      label: general ? "¿Cómo calificarías a Pipsa Montacargas en general?" : "¿Cómo calificarías el servicio en general?",
       render: () => <Estrellas value={respuestas.p5_general} onChange={v => set("p5_general", v)} />,
       ok: respuestas.p5_general > 0,
     },
@@ -284,17 +288,32 @@ export default function EncuestaPublica() {
         {/* Info del servicio */}
         {datos && (
           <div style={{ background: "#111318", padding: "14px 28px", borderBottom: "1px solid #2a2d3a", display: "flex", gap: 20, flexWrap: "wrap" }}>
+            {general ? (
+              <>
+                <div>
+                  <p style={{ margin: 0, fontSize: "0.68rem", color: "#7a8099", textTransform: "uppercase", letterSpacing: "0.06em" }}>Cliente</p>
+                  <p style={{ margin: 0, fontWeight: 700, color: "#f0b800", fontSize: "1rem" }}>{datos.cliente}</p>
+                </div>
+                {datos.periodo && (
+                  <div>
+                    <p style={{ margin: 0, fontSize: "0.68rem", color: "#7a8099", textTransform: "uppercase", letterSpacing: "0.06em" }}>Periodo</p>
+                    <p style={{ margin: 0, fontWeight: 600, color: "#e8eaf0", fontSize: "0.9rem" }}>{datos.periodo}</p>
+                  </div>
+                )}
+              </>
+            ) : (
             <div>
               <p style={{ margin: 0, fontSize: "0.68rem", color: "#7a8099", textTransform: "uppercase", letterSpacing: "0.06em" }}>Folio</p>
               <p style={{ margin: 0, fontWeight: 700, color: "#f0b800", fontSize: "1rem" }}>{datos.folioServicio}</p>
             </div>
-            {datos.tecnico && (
+            )}
+            {!general && datos.tecnico && (
               <div>
                 <p style={{ margin: 0, fontSize: "0.68rem", color: "#7a8099", textTransform: "uppercase", letterSpacing: "0.06em" }}>Técnico</p>
                 <p style={{ margin: 0, fontWeight: 600, color: "#e8eaf0", fontSize: "0.9rem" }}>{datos.tecnico}</p>
               </div>
             )}
-            {datos.problema && (
+            {!general && datos.problema && (
               <div style={{ flex: "1 1 100%" }}>
                 <p style={{ margin: 0, fontSize: "0.68rem", color: "#7a8099", textTransform: "uppercase", letterSpacing: "0.06em" }}>Servicio</p>
                 <p style={{ margin: 0, color: "#aab0c6", fontSize: "0.88rem" }}>{datos.problema}</p>

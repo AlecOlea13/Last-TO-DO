@@ -5,6 +5,8 @@ import Dashboard       from "./pages/Dashboard";
 import Profile         from "./pages/Profile";
 import Clientes        from "./pages/Clientes";
 import Asistencia      from "./pages/Asistencia";
+// import MiAsistencia    from "./pages/MiAsistencia";
+import Encuestas       from "./pages/Encuestas";
 import Montacargas     from "./pages/Montacargas";
 import EquiposCliente  from "./pages/EquiposCliente";      // ← NUEVO
 import Rentas          from "./pages/Rentas";
@@ -60,6 +62,11 @@ function AppRoutes() {
         } />
         <Route path="asistencia" element={
           <ProtectedRoute roles={["developer","gerencia"]}><Asistencia /></ProtectedRoute>} />
+        {/* <Route path="mi-asistencia" element={
+          <ProtectedRoute roles={["oficina","tecnico","almacen","supervisor_almacen"]}><MiAsistencia /></ProtectedRoute>} />
+        Encuestas: administración, y clientes con permiso "auditoria" (solo lectura; el servidor lo valida) */}
+        <Route path="encuestas" element={
+          <ProtectedRoute roles={["developer","gerencia","oficina","cliente"]}><Encuestas /></ProtectedRoute>} />
         <Route path="pendientes" element={
           <ProtectedRoute><Pendientes /></ProtectedRoute>
         } />
