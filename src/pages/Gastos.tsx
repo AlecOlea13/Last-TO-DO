@@ -151,6 +151,9 @@ export default function Gastos() {
   const [pagoMultipleIds, setPagoMultipleIds] = useState<string[]>([]);
   const [reemplazandoComp, setReemplazandoComp] = useState(false);
   const [eliminandoPago, setEliminandoPago]     = useState<string | null>(null);
+  const [modalCorreccion, setModalCorreccion]     = useState<GastoFiscal | null>(null);
+  const [formCorreccion, setFormCorreccion]       = useState({ montoReal: 0, motivo: "" });
+  const [savingCorreccion, setSavingCorreccion]   = useState(false);
 
   const [paginaF, setPaginaF]   = useState(1);
   const [paginaNF, setPaginaNF] = useState(1);
@@ -468,7 +471,7 @@ export default function Gastos() {
 
   function abrirModalPago(id: string, tipo: "fiscal" | "nofiscal", gasto?: GastoFiscal) {
     setModalPago({ id, tipo, gasto });
-    setTipoPago(gasto?.estatus === "pagado" || gasto?.estatus === "parcial" ? "parcial" : "total");
+    setTipoPago(gasto?.estatus === "pagado" ? "parcial" : "total");
     setFormPago({
       fechaPago: new Date().toISOString().split("T")[0],
       comprobantePago: "",
@@ -518,6 +521,23 @@ export default function Gastos() {
     }
   }
 
+  async function corregirPago() {
+    if (!modalCorreccion) return;
+    if (!(formCorreccion.montoReal > 0)) { alert("Indica el monto que realmente se pagó."); return; }
+    if (formCorreccion.motivo.trim().length < 5) { alert("Escribe el motivo de la corrección."); return; }
+    setSavingCorreccion(true);
+    try {
+      const { data } = await api.post(`/gastos/${modalCorreccion._id}/corregir-pago`, formCorreccion);
+      setFiscales(prev => prev.map(g => g._id === modalCorreccion._id ? { ...g, ...data } : g));
+      setDetalleF(prev => prev?._id === modalCorreccion._id ? { ...prev, ...data } : prev);
+      setModalCorreccion(null);
+    } catch (e: any) {
+      alert(e?.response?.data?.message ?? "No se pudo corregir el pago");
+    } finally {
+      setSavingCorreccion(false);
+    }
+  }
+
   async function registrarPago() {
     if (!modalPago) return;
 
@@ -544,16 +564,6 @@ export default function Gastos() {
         alert("Ingresa un monto válido para el pago parcial.");
         return;
       }
-      {
-        const gAct = fiscales.find(x => x._id === modalPago.id);
-        if (gAct?.estatus === "parcial") {
-          const pend = gAct.total - totalPagadoParcial(gAct);
-          if (formPago.monto > pend + 0.01) {
-            alert(`El monto no puede ser mayor a lo que falta por pagar ($${pend.toLocaleString("es-MX", { minimumFractionDigits: 2 })}).`);
-            return;
-          }
-        }
-      }
       setSavingPago(true);
       try {
         const { data } = await api.post(`/gastos/${modalPago.id}/pagar-parcial`, {
@@ -572,6 +582,10 @@ export default function Gastos() {
       return;
     }
 
+    if (modalPago.tipo === "fiscal" && modalPago.gasto) {
+      const tot = modalPago.gasto.total.toLocaleString("es-MX", { minimumFractionDigits: 2 });
+      if (!confirm(`Vas a marcar como PAGADA por el total ($${tot}).\n\n¿Se pagó completa? Si fue solo una parte, cancela y usa "Pago parcial".`)) return;
+    }
     setSavingPago(true);
     try {
       const endpoint = modalPago.tipo === "fiscal"
@@ -824,13 +838,7 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
       <div>
         <span style={{ padding: "3px 8px", borderRadius: 99, fontSize: "0.7rem", fontWeight: 600, background: bg, color, border: `1px solid ${border}`, whiteSpace: "nowrap" as const }}>{label}</span>
         {pagado && fechaPago && <p style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: 2 }}>{fmt(fechaPago)}</p>}
-        {parcial && (
-          <div style={{ marginTop: 6 }}>
-            <p style={{ fontSize: "0.62rem", fontWeight: 700, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--text-muted)" }}>Falta por pagar</p>
-            <p style={{ fontSize: "1.15rem", fontWeight: 800, color: "var(--red)", lineHeight: 1.15, whiteSpace: "nowrap" }}>${Math.max(0, pendiente).toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
-            <p style={{ fontSize: "0.66rem", color: "var(--text-muted)", marginTop: 2, whiteSpace: "nowrap" }}>Ya pagado ${pagadoAcum.toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
-          </div>
-        )}
+        {parcial && <p style={{ fontSize: "0.68rem", color: "var(--accent)", marginTop: 2 }}>Pagado: ${pagadoAcum.toLocaleString("es-MX", { minimumFractionDigits: 2 })} · Falta: ${Math.max(0, pendiente).toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>}
         {pagado && comprobantePago && <a href={urlArchivo(comprobantePago)} download target="_blank" rel="noreferrer" style={{ fontSize: "0.68rem", color: "var(--blue)", display: "block" }}>📎 Descargar comprobante</a>}
       </div>
     );
@@ -966,8 +974,8 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
                 <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
                   {paginadosF.map((g, idx) => (
                     <div key={g._id} style={{
-                      display: "grid", gridTemplateColumns: "32px 110px 1fr 90px 1fr 110px 130px 200px",
-                      gap: 0, columnGap: 16, padding: "12px 20px", borderBottom: "1px solid var(--border)",
+                      display: "grid", gridTemplateColumns: "32px 110px 1fr 90px 1fr 100px 100px 140px 130px",
+                      gap: 0, padding: "12px 20px", borderBottom: "1px solid var(--border)",
                       background: g.estatus === "cancelada" ? "rgba(107,114,128,0.04)" : g.estatus === "parcial" ? "rgba(245,158,11,0.03)" : pagoMultipleIds.includes(g._id) ? "rgba(34,197,94,0.05)" : idx % 2 === 0 ? "transparent" : "rgba(255,255,255,0.02)",
                       alignItems: "start", fontSize: "0.8rem", opacity: g.estatus === "cancelada" ? 0.65 : 1,
                     }}>
@@ -998,25 +1006,23 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
                         <p style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 2 }}>IVA ${g.iva.toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
                       </div>
                       <div style={{ textAlign: "right" }}>
-                        <p style={{ fontWeight: 700, color: g.estatus === "cancelada" || g.estatus === "parcial" ? "var(--text-muted)" : "var(--red)", whiteSpace: "nowrap", fontSize: "0.88rem" }}>
+                        <p style={{ fontWeight: 700, color: g.estatus === "cancelada" ? "var(--text-muted)" : "var(--red)", whiteSpace: "nowrap", fontSize: "0.88rem" }}>
                           ${g.total.toLocaleString("es-MX", { minimumFractionDigits: 2 })}
                         </p>
-                        {g.estatus === "parcial" && <p style={{ fontSize: "0.64rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: ".06em" }}>total factura</p>}
                         {g.moneda && g.moneda !== "MXN" && <span style={{ fontSize: "0.68rem", fontWeight: 700, background: "rgba(59,130,246,0.15)", color: "var(--blue)", padding: "1px 6px", borderRadius: 4, marginTop: 2, display: "inline-block" }}>{g.moneda}</span>}
                         {g.moneda === "MXN" && <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: 2, display: "inline-block" }}>MXN</span>}
                       </div>
                       <div><EstatusPago g={g} /></div>
-                      {/* Barra de acciones: horizontal, debajo de la factura */}
-                      <div style={{ gridColumn: "1 / -1", display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10, marginLeft: 32, paddingTop: 10, borderTop: "1px dashed var(--border)" }}>
-                        <button className="btn btn-secondary btn-sm" onClick={() => setDetalleF(g)}>👁️ Ver detalle</button>
-                        {canDelete && g.estatus !== "cancelada" && <button className="btn btn-secondary btn-sm" onClick={() => openEditF(g)}>✏️ Editar</button>}
+                      <div style={{ display: "flex", gap: 3, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        <button className="btn btn-secondary btn-sm" onClick={() => setDetalleF(g)} title="Ver detalle">👁️</button>
+                        {canDelete && g.estatus !== "cancelada" && <button className="btn btn-secondary btn-sm" onClick={() => openEditF(g)} title="Editar">✏️</button>}
                         {g.estatus !== "pagado" && g.estatus !== "cancelada" && canDelete && (
-                          <button className="btn btn-secondary btn-sm" style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.3)" }} onClick={() => abrirModalPago(g._id, "fiscal", g)}>💳 Registrar pago</button>
+                          <button className="btn btn-secondary btn-sm" style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.3)" }} onClick={() => abrirModalPago(g._id, "fiscal", g)} title="Registrar pago">💳</button>
                         )}
                         {g.estatus !== "pagado" && g.estatus !== "cancelada" && canCancel && (
-                          <button className="btn btn-secondary btn-sm" style={{ color: "var(--text-muted)", borderColor: "rgba(107,114,128,0.3)" }} onClick={() => cancelarFiscal(g)}>🚫 Cancelar factura</button>
+                          <button className="btn btn-secondary btn-sm" style={{ color: "var(--text-muted)", borderColor: "rgba(107,114,128,0.3)" }} onClick={() => cancelarFiscal(g)} title="Cancelar factura">🚫</button>
                         )}
-                        {canDelete && <button className="btn btn-danger btn-sm" onClick={() => deleteFiscal(g._id)}>🗑️ Eliminar</button>}
+                        {canDelete && <button className="btn btn-danger btn-sm" onClick={() => deleteFiscal(g._id)} title="Eliminar">🗑️</button>}
                       </div>
                     </div>
                   ))}
@@ -1063,7 +1069,7 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
                     return paginadosNF.map((g, idx) => {
                       acum += g.monto;
                       return (
-                        <div key={g._id} style={{ display: "grid", gridTemplateColumns: "110px 90px 80px 110px 110px 1fr 120px", gap: 0, padding: "12px 20px", borderBottom: "1px solid var(--border)", background: idx % 2 === 0 ? "transparent" : "rgba(255,255,255,0.02)", alignItems: "start", fontSize: "0.8rem" }}>
+                        <div key={g._id} style={{ display: "grid", gridTemplateColumns: "110px 90px 80px 110px 110px 1fr 120px 90px", gap: 0, padding: "12px 20px", borderBottom: "1px solid var(--border)", background: idx % 2 === 0 ? "transparent" : "rgba(255,255,255,0.02)", alignItems: "start", fontSize: "0.8rem" }}>
                           <div><p style={{ whiteSpace: "nowrap" }}>{fmt(g.fecha)}</p></div>
                           <div><p style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>{g.asesor?.nombre ?? "—"}</p></div>
                           <div><p style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>{g.entrada ?? "—"}</p></div>
@@ -1075,10 +1081,10 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
                             {g.notas && <p style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontStyle: "italic", marginTop: 2 }}>{g.notas}</p>}
                           </div>
                           <div><EstatusPagoNF estatus={g.estatus} fechaPago={g.fechaPago} comprobante={g.comprobantePago} /></div>
-                          <div style={{ gridColumn: "1 / -1", display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10, paddingTop: 10, borderTop: "1px dashed var(--border)" }}>
-                            <button className="btn btn-secondary btn-sm" onClick={() => openEditNF(g)}>✏️ Editar</button>
-                            {g.estatus !== "pagado" && canDelete && <button className="btn btn-secondary btn-sm" style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.3)" }} onClick={() => abrirModalPago(g._id, "nofiscal")}>💳 Registrar pago</button>}
-                            {canDelete && <button className="btn btn-danger btn-sm" onClick={() => deleteNF(g._id)}>🗑️ Eliminar</button>}
+                          <div style={{ display: "flex", gap: 3, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                            <button className="btn btn-secondary btn-sm" onClick={() => openEditNF(g)}>✏️</button>
+                            {g.estatus !== "pagado" && canDelete && <button className="btn btn-secondary btn-sm" style={{ color: "var(--green)", borderColor: "rgba(34,197,94,0.3)" }} onClick={() => abrirModalPago(g._id, "nofiscal")}>💳</button>}
+                            {canDelete && <button className="btn btn-danger btn-sm" onClick={() => deleteNF(g._id)}>🗑️</button>}
                           </div>
                         </div>
                       );
@@ -1419,9 +1425,38 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
               {detalleF.estatus === "pagado" && canDelete && (
                 <button className="btn btn-secondary" style={{ color: "var(--accent)", borderColor: "rgba(245,158,11,0.3)" }} onClick={() => { setDetalleF(null); abrirModalPago(detalleF._id, "fiscal", detalleF); }}>➕ Complemento de pago</button>
               )}
+              {detalleF.estatus === "pagado" && (rol === "developer" || rol === "gerencia") && (
+                <button className="btn btn-secondary" style={{ color: "var(--red)", borderColor: "rgba(239,68,68,0.3)" }} onClick={() => { setFormCorreccion({ montoReal: 0, motivo: "" }); setModalCorreccion(detalleF); }}>🛠️ Corregir: fue pago parcial</button>
+              )}
               {detalleF.estatus !== "pagado" && detalleF.estatus !== "cancelada" && canDelete && (
                 <button className="btn btn-primary" style={{ background: "var(--green)", color: "#fff" }} onClick={() => { setDetalleF(null); abrirModalPago(detalleF._id, "fiscal", detalleF); }}>💳 Registrar pago</button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Modal corregir pago ── */}
+      {modalCorreccion && (
+        <div className="modal-overlay" onClick={() => setModalCorreccion(null)}>
+          <div className="modal" style={{ maxWidth: 460 }} onClick={e => e.stopPropagation()}>
+            <button className="modal-close" onClick={() => setModalCorreccion(null)}>✕</button>
+            <h2 className="modal-title">Corregir pago</h2>
+            <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginTop: 4 }}>
+              {modalCorreccion.nombreEmisor ?? "Factura"} · {modalCorreccion.folioFactura ?? ""} · Total ${modalCorreccion.total.toLocaleString("es-MX", { minimumFractionDigits: 2 })}
+            </p>
+            <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: 8 }}>
+              La factura pasará a <b>Parcial</b>. El comprobante actual se conserva dentro del pago registrado y podrás agregar el resto después con "Pago parcial".
+            </p>
+            <label className="form-label" style={{ marginTop: 12 }}>Monto que realmente se pagó (con IVA)</label>
+            <input type="number" className="form-input" min={0} step="0.01" value={formCorreccion.montoReal || ""}
+              onChange={e => setFormCorreccion(f => ({ ...f, montoReal: Number(e.target.value) }))} />
+            <label className="form-label" style={{ marginTop: 12 }}>Motivo de la corrección</label>
+            <textarea className="form-textarea" rows={3} value={formCorreccion.motivo} placeholder="Ej. Se pagó solo el anticipo, el resto se liquida en enero"
+              onChange={e => setFormCorreccion(f => ({ ...f, motivo: e.target.value }))} />
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={() => setModalCorreccion(null)}>Cancelar</button>
+              <button className="btn btn-primary" disabled={savingCorreccion} onClick={corregirPago}>{savingCorreccion ? "Guardando..." : "Corregir a parcial"}</button>
             </div>
           </div>
         </div>
@@ -1432,8 +1467,8 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
         <div className="modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) { setModalPago(null); setPagoMultipleIds([]); } }}>
           <div className="modal" style={{ maxWidth: 500 }}>
             <button className="modal-close" onClick={() => { setModalPago(null); setPagoMultipleIds([]); }}>✕</button>
-            <h2 className="modal-title">{modalPago.gasto?.estatus === "pagado" ? "➕ Complemento de pago" : modalPago.gasto?.estatus === "parcial" ? "Registrar siguiente pago" : "Registrar pago"}</h2>
-            {modalPago.tipo === "fiscal" && pagoMultipleIds.length === 1 && modalPago.gasto?.estatus !== "pagado" && modalPago.gasto?.estatus !== "parcial" && (
+            <h2 className="modal-title">{modalPago.gasto?.estatus === "pagado" ? "➕ Complemento de pago" : "Registrar pago"}</h2>
+            {modalPago.tipo === "fiscal" && pagoMultipleIds.length === 1 && modalPago.gasto?.estatus !== "pagado" && (
               <div style={{ display: "flex", gap: 0, marginBottom: 16, border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
                 {(["total", "parcial"] as const).map(t => (
                   <button key={t} onClick={() => setTipoPago(t)}
@@ -1447,42 +1482,6 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
               const g = fiscales.find(x => x._id === modalPago.id);
               const pagadoAcum = totalPagadoParcial(g ?? {} as GastoFiscal);
               const pendiente  = (g?.total ?? 0) - pagadoAcum;
-              if (g?.estatus === "parcial") {
-                const monto = Number(formPago.monto) || 0;
-                const restante = pendiente - monto;
-                const liquida = monto > 0 && restante <= 0.01;
-                const excede = restante < -0.01;
-                const mx = (n: number) => "$" + Math.max(0, n).toLocaleString("es-MX", { minimumFractionDigits: 2 });
-                return (
-                  <div style={{ marginBottom: 14 }}>
-                    <div style={{ textAlign: "center", padding: "18px 14px 14px", borderRadius: "var(--radius)", border: "1px solid rgba(239,68,68,0.35)", background: "linear-gradient(180deg,rgba(239,68,68,0.14),rgba(239,68,68,0.04))" }}>
-                      <p style={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--text-muted)" }}>Falta por pagar</p>
-                      <p style={{ fontSize: "2.3rem", fontWeight: 800, color: "var(--red)", lineHeight: 1.15, margin: "4px 0 8px" }}>{mx(pendiente)}</p>
-                      <p style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>
-                        Total factura {mx(g?.total ?? 0)} · Saldo anterior pagado <span style={{ color: "var(--green)", fontWeight: 600 }}>{mx(pagadoAcum)}</span>
-                      </p>
-                    </div>
-                    <div className="form-group" style={{ margin: "14px 0 0" }}>
-                      <label className="form-label">Monto de este pago *</label>
-                      <div style={{ display: "flex", gap: 8 }}>
-                        <input className="form-input" type="number" min={0} max={pendiente} step="0.01" value={formPago.monto || ""}
-                          onChange={e => setFormPago(p => ({ ...p, monto: +e.target.value }))} placeholder="Ej. 50000" style={{ flex: 1 }} />
-                        <button type="button" className="btn btn-secondary btn-sm" style={{ whiteSpace: "nowrap" }}
-                          onClick={() => setFormPago(p => ({ ...p, monto: Math.round(pendiente * 100) / 100 }))}>
-                          Pagar lo que falta
-                        </button>
-                      </div>
-                      <p style={{ fontSize: "0.78rem", marginTop: 6, color: excede ? "var(--red)" : liquida ? "var(--green)" : "var(--text-muted)", fontWeight: liquida || excede ? 700 : 500 }}>
-                        {monto <= 0 ? "Captura cuánto vas a pagar ahora." : excede ? `El monto excede lo que falta por ${mx(-restante)}.` : liquida ? "✅ Con este pago la factura queda liquidada." : `Después de este pago quedarán ${mx(restante)} por pagar.`}
-                      </p>
-                    </div>
-                    <div className="form-group" style={{ margin: "8px 0 0" }}>
-                      <label className="form-label">Notas (opcional)</label>
-                      <input className="form-input" value={formPago.notas} onChange={e => setFormPago(p => ({ ...p, notas: e.target.value }))} placeholder="Ej. Segunda parcialidad" />
-                    </div>
-                  </div>
-                );
-              }
               return (
                 <div style={{ marginBottom: 12, padding: "12px 14px", background: "rgba(245,158,11,0.06)", border: "1px solid rgba(245,158,11,0.2)", borderRadius: "var(--radius-sm)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "0.82rem" }}>
@@ -1564,15 +1563,10 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
             <div className="modal-footer">
               <button className="btn btn-secondary" onClick={() => { setModalPago(null); setPagoMultipleIds([]); }}>Cancelar</button>
               <button className="btn btn-primary" onClick={registrarPago}
-                disabled={savingPago || uploadingPago || pagoMultipleIds.length === 0 || (modalPago.gasto?.estatus === "parcial" && (!formPago.monto || formPago.monto <= 0))}
+                disabled={savingPago || uploadingPago || pagoMultipleIds.length === 0}
                 style={{ background: (tipoPago === "parcial" || modalPago.gasto?.estatus === "pagado") ? "var(--accent)" : "var(--green)", color: (tipoPago === "parcial" || modalPago.gasto?.estatus === "pagado") ? "#000" : "#fff" }}>
                 {savingPago ? "Registrando..."
                   : modalPago.gasto?.estatus === "pagado" ? "➕ Registrar complemento"
-                  : modalPago.gasto?.estatus === "parcial" ? (() => {
-                      const gg = fiscales.find(x => x._id === modalPago.id);
-                      const pend = (gg?.total ?? 0) - totalPagadoParcial(gg ?? {} as GastoFiscal);
-                      return formPago.monto > 0 && pend - formPago.monto <= 0.01 ? "✅ Liquidar saldo" : "🔶 Registrar pago parcial";
-                    })()
                   : tipoPago === "parcial" ? "🔶 Registrar pago parcial"
                   : pagoMultipleIds.length > 1 ? `✅ Pagar ${pagoMultipleIds.length} facturas`
                   : "✅ Confirmar pago"}
