@@ -990,7 +990,7 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
                 <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
                   {paginadosF.map((g, idx) => (
                     <div key={g._id} style={{
-                      display: "grid", gridTemplateColumns: "32px 110px 1fr 90px 1fr 110px 130px 200px",
+                      display: "grid", gridTemplateColumns: "32px 110px 1fr 90px 1fr 120px 170px 200px",
                       gap: 0, columnGap: 16, padding: "12px 20px", borderBottom: "1px solid var(--border)",
                       background: g.estatus === "cancelada" ? "rgba(107,114,128,0.04)" : g.estatus === "parcial" ? "rgba(245,158,11,0.03)" : pagoMultipleIds.includes(g._id) ? "rgba(34,197,94,0.05)" : idx % 2 === 0 ? "transparent" : "rgba(255,255,255,0.02)",
                       alignItems: "start", fontSize: "0.8rem", opacity: g.estatus === "cancelada" ? 0.65 : 1,
@@ -1017,12 +1017,14 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
                         <p style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>{g.conceptos[0]?.descripcion?.slice(0, 60) ?? "—"}{(g.conceptos[0]?.descripcion?.length ?? 0) > 60 ? "..." : ""}</p>
                         {g.notas && <p style={{ fontSize: "0.7rem", color: "var(--text-muted)", marginTop: 2, fontStyle: "italic" }}>{g.notas.slice(0, 40)}</p>}
                       </div>
-                      <div style={{ textAlign: "right" }}>
-                        <p style={{ whiteSpace: "nowrap" }}>${g.subtotal.toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
-                        <p style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 2 }}>IVA ${g.iva.toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
+                      <div style={{ textAlign: "right", opacity: 0.7 }}>
+                        <p style={{ fontSize: "0.6rem", fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--text-muted)" }}>Subtotal sin IVA</p>
+                        <p style={{ whiteSpace: "nowrap", fontSize: "0.74rem", color: "var(--text-muted)", marginTop: 2 }}>${g.subtotal.toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
+                        <p style={{ fontSize: "0.68rem", color: "var(--text-muted)", marginTop: 1 }}>IVA ${g.iva.toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
                       </div>
-                      <div style={{ textAlign: "right" }}>
-                        <p style={{ fontWeight: 700, color: g.estatus === "cancelada" || g.estatus === "parcial" ? "var(--text-muted)" : "var(--red)", whiteSpace: "nowrap", fontSize: "0.88rem" }}>
+                      <div style={{ textAlign: "right", padding: "6px 10px", borderRadius: 8, background: g.estatus === "cancelada" || g.estatus === "parcial" ? "transparent" : "rgba(239,68,68,0.08)", border: g.estatus === "cancelada" || g.estatus === "parcial" ? "none" : "1px solid rgba(239,68,68,0.25)" }}>
+                        <p style={{ fontSize: "0.6rem", fontWeight: 800, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--text-muted)" }}>Total a pagar (con IVA)</p>
+                        <p style={{ fontWeight: 800, color: g.estatus === "cancelada" || g.estatus === "parcial" ? "var(--text-muted)" : "var(--red)", whiteSpace: "nowrap", fontSize: "1.2rem", lineHeight: 1.25, marginTop: 2 }}>
                           ${g.total.toLocaleString("es-MX", { minimumFractionDigits: 2 })}
                         </p>
                         {g.estatus === "parcial" && <p style={{ fontSize: "0.64rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: ".06em" }}>total factura</p>}
@@ -1569,6 +1571,13 @@ ${reporteTipo === "general" ? `<div class="grand-total">TOTAL GENERAL: $${(total
                 </div>
               );
             })()}
+            {modalPago.tipo === "fiscal" && modalPago.gasto && tipoPago === "total" && modalPago.gasto.estatus !== "pagado" && modalPago.gasto.estatus !== "parcial" && pagoMultipleIds.length <= 1 && (
+              <div style={{ textAlign: "center", padding: "16px 14px", marginBottom: 14, borderRadius: "var(--radius)", border: "1px solid rgba(239,68,68,0.35)", background: "linear-gradient(180deg,rgba(239,68,68,0.14),rgba(239,68,68,0.04))" }}>
+                <p style={{ fontSize: "0.7rem", fontWeight: 700, letterSpacing: ".12em", textTransform: "uppercase", color: "var(--text-muted)" }}>Transfiere exactamente (total con IVA)</p>
+                <p style={{ fontSize: "2.3rem", fontWeight: 800, color: "var(--red)", lineHeight: 1.15, margin: "4px 0 6px" }}>${modalPago.gasto.total.toLocaleString("es-MX", { minimumFractionDigits: 2 })}</p>
+                <p style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>Subtotal ${modalPago.gasto.subtotal.toLocaleString("es-MX", { minimumFractionDigits: 2 })} + IVA ${modalPago.gasto.iva.toLocaleString("es-MX", { minimumFractionDigits: 2 })} · <b>no pagues solo el subtotal</b></p>
+              </div>
+            )}
             {modalPago.tipo === "fiscal" && pagoMultipleIds.length > 1 && gastosDelMismoProveedor.length > 1 && (
               <div style={{ marginBottom: 16, background: "rgba(245,158,11,0.06)", border: "1px solid rgba(245,158,11,0.2)", borderRadius: "var(--radius-sm)", padding: 12 }}>
                 <p style={{ fontSize: "0.75rem", color: "var(--accent)", fontWeight: 700, textTransform: "uppercase", marginBottom: 8 }}>💳 Pago múltiple — {modalPago.gasto?.nombreEmisor}</p>
